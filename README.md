@@ -4,7 +4,7 @@
 
 The plugin tracks single notes from a clean mono guitar signal and translates your picking dynamics into MIDI velocity. All processing runs locally.
 
-**Windows x64 · CLAP · 48 kHz · Single notes only**
+**CLAP · 48 kHz · Single notes only**
 
 Tested in **REAPER 7**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
 
@@ -12,9 +12,9 @@ Tested in **REAPER 7**. Other DAWs may work if they can load CLAP audio effects 
 
 Play one note at a time. Version 0.1.0 does not track chords, pitch bends or MPE. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
 
-**macOS (untested).** A native macOS build may be possible. It would require a separate CLAP bundle. The Windows binary cannot run natively on macOS. No macOS build has been compiled or tested for this release.
+## Installation
 
-## Install on Windows
+Prebuilt binaries are available for Windows x64. Other platforms are untested.
 
 1. Open [Releases](https://github.com/ryoooo/gt2midi/releases) and extract the Windows x64 ZIP.
 2. Copy `gt2midi.clap` to a folder your DAW scans for CLAP plugins and rescan.
