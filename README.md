@@ -6,7 +6,7 @@ The plugin tracks single notes from a clean mono guitar signal and translates yo
 
 **CLAP · 48 kHz · Single notes only**
 
-Tested in **REAPER 7**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
+Tested in **REAPER 7** on **Windows 11 x64**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
 
 ![gt2midi editor in REAPER showing an A4 note at MIDI velocity 101](assets/editor.png)
 
