@@ -46,7 +46,7 @@ impl Pitch {
         self.len = (self.len + 1).min(HISTORY);
     }
 
-    pub fn estimate(&self, s: Settings) -> Option<u8> {
+    pub fn estimate(&self, s: Settings, held: Option<u8>) -> Option<u8> {
         let period = RATE / (s.a4 * 2f32.powf((s.min as f32 - 69.) / 12.));
         let end = self
             .len
@@ -71,7 +71,14 @@ impl Pitch {
             // First strong local maximum after a negative lobe, with parabolic refinement.
             if trough && b > 0.93 && b > a && b >= c {
                 let t = (lag - 1) as f32 + 0.5 * (a - c) / (a - 2. * b + c);
-                let note = (69. + 12. * (RATE / t / s.a4).log2()).round() as u8;
+                let pitch = 69. + 12. * (RATE / t / s.a4).log2();
+                // Allow 10 cents of drift past the boundary on a sustained note.
+                if let Some(note) = held
+                    && (pitch - note as f32).abs() < 0.6
+                {
+                    return Some(note);
+                }
+                let note = pitch.round() as u8;
                 return (s.min..=s.max).contains(&note).then_some(note);
             }
             (a, b) = (b, c);

@@ -55,6 +55,7 @@ struct Tracker {
     quiet: usize,
     dropped: usize,
     peak: f32,
+    tail_threshold: f32,
     candidate: Option<u8>,
     matches: u8,
     since_pitch: usize,
@@ -132,15 +133,17 @@ impl Tracker {
         if !self.age.is_multiple_of(MS) && self.since_pitch < PITCH_TIMEOUT {
             return None;
         }
-        // A loud aperiodic signal may already have opened the gate before the note.
-        let result = if self.quiet >= MS || (active.is_none() && self.below_gate >= WINDOW_SAMPLES)
-        {
+        // Below the gate, only the held pitch can sustain the note.
+        let below_gate = self.below_gate >= WINDOW_SAMPLES;
+        let held = active.filter(|_| !self.repick);
+        let result = if self.quiet >= MS || (below_gate && held.is_none()) {
             None
         } else if s.probe {
             Some(69)
         } else {
-            self.pitch.estimate(s)
-        };
+            self.pitch.estimate(s, held)
+        }
+        .filter(|&note| !below_gate || held == Some(note));
         if self.candidate != result {
             self.candidate = result;
             self.matches = 0;
@@ -153,11 +156,21 @@ impl Tracker {
             return None;
         };
         self.since_pitch = 0;
+        // Keep small pitch drifts in a fading tail from starting new notes.
+        if self.age >= 250 * MS && self.peak < self.tail_threshold {
+            // A 6 dB recovery lets a soft pick through even below the original threshold.
+            self.tail_threshold = self.tail_threshold.min(self.peak * 2.);
+            if held.is_some_and(|key| key.abs_diff(note) <= 2) {
+                self.matches = 0;
+                return None;
+            }
+        }
         self.matches = self.matches.saturating_add(1);
         if self.matches < s.confirmations || (active == Some(note) && !self.repick) {
             return None;
         }
         self.repick = false;
+        self.tail_threshold = self.peak * 0.125; // 18 dB below the onset
         // Lift soft and medium strikes without lowering the saturation point.
         let v = (self.peak * 2.).sqrt().clamp(0.05, 1.);
         let velocity = v + 0.5 * v * (1. - v);

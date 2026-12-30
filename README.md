@@ -37,6 +37,8 @@ Weights are supplied separately. No Python installation is required. See [suppor
 
 ## Example setup in REAPER 7
 
+We tested single-note tracking at 48 kHz in REAPER 7 with **gt2midi → ReaControlMIDI → SampleTank 4**. ReaControlMIDI showed the MIDI events and SampleTank 4 played the notes.
+
 If you installed gt2midi in a custom folder, add it under **Preferences → Plug-ins → CLAP** and rescan.
 
 1. Connect your guitar to your interface's instrument input. Create a track, select the corresponding **mono** input, arm the track and turn on input monitoring.

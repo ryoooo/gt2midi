@@ -22,6 +22,34 @@ fn run(samples: &[f32], block: usize) -> Vec<(usize, Event)> {
 }
 
 #[test]
+fn small_pitch_fluctuations_at_a_semitone_boundary_do_not_retrigger() {
+    for direction in [-1., 1.] {
+        let mut phase = 0f64;
+        let input: Vec<_> = (0..SAMPLE_RATE / 2)
+            .map(|i| {
+                let time = i as f64 / SAMPLE_RATE as f64;
+                let bend = if time < 0.1 {
+                    0.
+                } else if time < 0.4 {
+                    0.5 + 0.04 * (std::f64::consts::TAU * 6. * time).sin()
+                } else {
+                    1.
+                };
+                let hz = 440. * 2f64.powf(direction * bend / 12.);
+                phase += std::f64::consts::TAU * hz / SAMPLE_RATE as f64;
+                0.2 * phase.sin() as f32
+            })
+            .collect();
+        let events = run(&input, 128);
+        assert!(
+            matches!(events.as_slice(), [(_, On { note: 69, .. }), (off, Off { note: 69, .. }), (on, On { note, .. })]
+                if (19200..20160).contains(off) && off == on && *note == (69. + direction) as u8),
+            "{events:?}"
+        );
+    }
+}
+
+#[test]
 fn open_strings_and_top_fret() {
     for n in [40, 45, 50, 55, 59, 64, 88] {
         let mut input = tone(n, 0.2);
@@ -224,6 +252,82 @@ fn abrupt_fret_release_stops_before_next_pick() {
                     if (release..=release+16*48).contains(off)));
             }
         }
+    }
+}
+
+#[test]
+fn pitch_drift_at_the_end_of_a_fade_keeps_the_original_note() {
+    for drift in [-2., -1., 1., 2.] {
+        let mut phase = 0f64;
+        let mut input: Vec<_> = (0..SAMPLE_RATE)
+            .map(|i| {
+                let t = i as f64 / SAMPLE_RATE as f64;
+                let bend = drift * ((t - 0.65) / 0.09).clamp(0., 1.);
+                phase += std::f64::consts::TAU * 440. * 2f64.powf(bend / 12.) / SAMPLE_RATE as f64;
+                (0.2 * (-4. * t).exp() * phase.sin()) as f32
+            })
+            .collect();
+        input.extend([0.; 2400]);
+        let events = run(&input, 128);
+        assert!(
+            matches!(events.as_slice(), [(_, On { note: 69, .. }), (end, Off { note: 69, .. })]
+                if *end >= SAMPLE_RATE * 4 / 5),
+            "{drift}: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn late_semitone_change_still_tracks_at_playing_level_or_after_a_new_attack() {
+    for decay in [0., 8.] {
+        let mut input: Vec<_> = (0..SAMPLE_RATE / 2)
+            .map(|i| {
+                let t = i as f64 / SAMPLE_RATE as f64;
+                (0.2 * (-decay * t).exp() * (std::f64::consts::TAU * 440. * t).sin()) as f32
+            })
+            .collect();
+        input.extend(tone(70, if decay == 0. { 0.2 } else { 0.016 }));
+        let events = run(&input, 64);
+        assert!(
+            matches!(events.as_slice(), [(_, On { note: 69, .. }), (off, Off { note: 69, .. }), (on, On { note: 70, .. })]
+                if off == on && (24000..24960).contains(on)),
+            "{decay}: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn fading_fundamental_does_not_retrigger_on_a_quiet_harmonic() {
+    let mut input: Vec<_> = (0..4 * SAMPLE_RATE)
+        .map(|i| {
+            let t = i as f64 / SAMPLE_RATE as f64;
+            let phase = std::f64::consts::TAU * 110. * t;
+            let fundamental = 0.2 * (-1.6 * t).exp() * phase.sin();
+            let harmonic = 0.01 * (-0.2 * t).exp() * (2. * phase).sin();
+            (fundamental + harmonic) as f32
+        })
+        .collect();
+    input.extend([0.; 2400]);
+    let events = run(&input, 64);
+    assert!(
+        matches!(events.as_slice(), [(_, On { note: 45, .. }), (end, Off { note: 45, .. })]
+            if *end >= 3 * SAMPLE_RATE),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn below_gate_harmonic_cannot_hold_a_lost_pitch_or_mask_a_soft_pick() {
+    let mut input = tone(45, 0.02);
+    input.extend(tone(57, 0.005));
+    input.extend(tone(46, 0.008));
+    for block in [64, 511] {
+        let events = run(&input, block);
+        assert!(
+            matches!(events.as_slice(), [(_, On { note: 45, .. }), (off, Off { note: 45, .. }), (on, On { note: 46, .. })]
+                if *off < 9600 && (9600..10800).contains(on)),
+            "{events:?}"
+        );
     }
 }
 
