@@ -1,10 +1,15 @@
 # gt2midi
 
-**gt2midi is a real-time CLAP plugin that converts single guitar notes and chords of up to six distinct pitches into MIDI.** Polyphonic tracking is experimental and requires separately supplied model weights.
+**gt2midi is a real-time guitar-to-MIDI CLAP plugin written in Rust, with deep learning for polyphonic pitch detection.**
 
-Play software instruments with a standard electric guitar, without a special pickup or a virtual MIDI driver. Written in Rust, gt2midi processes a clean mono guitar signal locally and translates picking dynamics into MIDI velocity.
+Play software instruments with a standard electric guitar. All you need is a clean mono signal from your audio interface. No special pickup or virtual MIDI driver is required.
 
-**CLAP · Windows x64 · 48 kHz · Single notes by default**
+**Rust · CLAP · Windows x64 · 48 kHz · CPU inference**
+
+- **Polyphonic tracking (experimental)** — A CNN-GRU neural network detects up to six distinct pitches at once. [Model weights are supplied separately](POLYPHONIC.md#import-weights).
+- **Single-note tracking** — Lightweight DSP detects one note at a time by default, without a model.
+- **Offline playback** — Inference runs locally on your CPU. No GPU, Python or internet connection is required to play.
+- **Picking dynamics** — The plugin translates the strength of each pick attack into MIDI velocity.
 
 Thanks to Maxim Mashkov for [gdi2m](https://github.com/maximmashkov1/gdi2m/tree/0.1.0). Its feature extraction, streaming graph and note detection logic power polyphonic tracking. Both the [gdi2m code](https://github.com/maximmashkov1/gdi2m/blob/0.1.0/LICENSE) and the [author's published weights](https://github.com/maximmashkov1/gdi2m/issues/1#issuecomment-7773834368) are MIT-licensed (© 2026 Maxim Mashkov).
 
