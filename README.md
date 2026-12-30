@@ -4,21 +4,25 @@
 
 The plugin tracks single notes from a clean mono guitar signal and translates your picking dynamics into MIDI velocity. All processing runs locally.
 
-**Windows x64 · REAPER 7 · 48 kHz · Single notes only**
+**Windows x64 · CLAP · 48 kHz · Single notes only**
+
+Tested in **REAPER 7**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
 
 ![gt2midi editor in REAPER showing an A4 note at MIDI velocity 101](assets/editor.png)
 
-Play one note at a time. Version 0.1.0 does not track chords, pitch bends or MPE. Add a software instrument after gt2midi to hear the notes.
+Play one note at a time. Version 0.1.0 does not track chords, pitch bends or MPE. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
 
 **macOS (untested).** A native macOS build may be possible. It would require a separate CLAP bundle. The Windows binary cannot run natively on macOS. No macOS build has been compiled or tested for this release.
 
 ## Install on Windows
 
 1. Open [Releases](https://github.com/ryoooo/gt2midi/releases) and extract the Windows x64 ZIP.
-2. Put `gt2midi.clap` in a folder you want to keep. In REAPER, add that folder under **Preferences → Plug-ins → CLAP** and rescan.
+2. Copy `gt2midi.clap` to a folder your DAW scans for CLAP plugins and rescan.
 3. Set your audio device to **48 kHz**. Start with a 128-sample ASIO buffer. Try 64 if playback stays clean.
 
-## Play your first note
+## Example setup in REAPER 7
+
+If you installed gt2midi in a custom folder, add it under **Preferences → Plug-ins → CLAP** and rescan.
 
 1. Connect your guitar to your interface's instrument input. Create a track, select the corresponding **mono** input, arm the track and turn on input monitoring.
 2. Add **CLAP: gt2midi** followed by a software instrument such as SampleTank 4 on the same track. Load a sound on MIDI channel 1.
@@ -79,7 +83,7 @@ New-Item -ItemType Directory -Force target/plugins
 Copy-Item target/release/gt2midi.dll target/plugins/gt2midi.clap
 ```
 
-Add `target/plugins` to REAPER's CLAP search path to test a local build. Close REAPER before replacing a loaded plugin.
+Add `target/plugins` to your DAW's CLAP search path to test a local build. Close the DAW before replacing a loaded plugin.
 
 Run `cargo run --locked --release --example bench` for synthetic tests. Append `-- take.wav` to inspect note events in a mono 48 kHz recording. These tests exclude driver and instrument latency.
 
