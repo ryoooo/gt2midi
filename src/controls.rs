@@ -3,6 +3,9 @@ use nice_plug::prelude::*;
 
 #[derive(Params)]
 pub(crate) struct Controls {
+    #[cfg(feature = "polyphonic")]
+    #[id = "polyphonic"]
+    pub(crate) polyphonic: BoolParam,
     #[id = "probe"]
     pub(crate) probe: BoolParam,
     #[id = "dry"]
@@ -33,6 +36,8 @@ pub(crate) struct Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "polyphonic")]
+            polyphonic: BoolParam::new("Polyphonic (experimental)", false),
             probe: BoolParam::new("Fixed A4 test", false),
             dry: BoolParam::new("Pass DI", false),
             gate: FloatParam::new(
@@ -140,6 +145,10 @@ impl Controls {
             max: self.high.value() as u8,
             a4: self.tuning.value(),
             confirmations: self.confirmations.value() as u8,
+            #[cfg(feature = "polyphonic")]
+            polyphonic: self.polyphonic.value(),
+            #[cfg(not(feature = "polyphonic"))]
+            polyphonic: false,
             probe: self.probe.value(),
         }
     }

@@ -8,7 +8,7 @@ use nice_plug_egui::{
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -26,8 +26,11 @@ const GOLD: Color32 = Color32::from_rgb(255, 187, 103);
 #[derive(Default)]
 pub(crate) struct Meters {
     peak: AtomicU32,
+    #[cfg(feature = "polyphonic")]
+    pub(crate) backend: AtomicU32,
     // Pack note and velocity together so a repaint never mixes two attacks.
     voice: AtomicU32,
+    notes: AtomicU64,
 }
 impl Meters {
     pub fn input(&self, samples: &[f32]) {
@@ -40,7 +43,20 @@ impl Meters {
                 key: Key::Number(n),
                 velocity,
                 ..
-            } => ((n as u32) << 8) | (velocity * 127.).round() as u32,
+            } => {
+                self.notes.fetch_or(1u64 << (n - 36), Relaxed);
+                ((n as u32) << 8) | (velocity * 127.).round() as u32
+            }
+            NoteEvent::NoteOff {
+                key: Key::Number(n),
+                ..
+            } => {
+                let mask = 1u64 << (n - 36);
+                if self.notes.fetch_and(!mask, Relaxed) & !mask != 0 {
+                    return;
+                }
+                0
+            }
             _ => 0,
         };
         self.voice.store(value, Relaxed);
@@ -48,7 +64,36 @@ impl Meters {
     pub fn reset(&self) {
         self.peak.store(0, Relaxed);
         self.voice.store(0, Relaxed);
+        self.notes.store(0, Relaxed);
     }
+}
+
+// A native modal picker pumps Windows messages. Running it inside an egui
+// frame can re-enter the plugin's window callback while the frame is borrowed.
+#[cfg(all(feature = "polyphonic", windows))]
+#[derive(Default)]
+struct ImportJob(Option<std::thread::JoinHandle<Option<Result<(), String>>>>);
+
+#[cfg(all(feature = "polyphonic", windows))]
+impl Drop for ImportJob {
+    fn drop(&mut self) {
+        // Never detach a thread executing plugin code across DLL unload.
+        if let Some(job) = self.0.take() {
+            let _ = job.join();
+        }
+    }
+}
+
+#[cfg(all(feature = "polyphonic", windows))]
+fn pick_and_import() -> Option<Result<(), String>> {
+    let path = rfd::FileDialog::new()
+        .add_filter("gdi2m weights", &["pt"])
+        .pick_file()?;
+    Some(
+        crate::model::installed()
+            .and_then(|dest| crate::model::import(&path, &dest))
+            .map_err(|e| e.to_string()),
+    )
 }
 
 pub(crate) struct App {
@@ -57,6 +102,10 @@ pub(crate) struct App {
     context: Option<GuiContext>,
     drag: Option<ParamPtr>,
     level: f32,
+    #[cfg(all(feature = "polyphonic", windows))]
+    import_job: ImportJob,
+    #[cfg(all(feature = "polyphonic", windows))]
+    import_status: Option<&'static str>,
 }
 
 pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<EguiEditor<App>> {
@@ -69,6 +118,10 @@ pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<Egu
             meters,
             context: None,
             drag: None,
+            #[cfg(all(feature = "polyphonic", windows))]
+            import_job: ImportJob::default(),
+            #[cfg(all(feature = "polyphonic", windows))]
+            import_status: None,
             level: 0.,
         },
     )
@@ -128,7 +181,7 @@ impl View<'_> {
         }
         self.value(405., y, value, color);
     }
-    fn header(&self, level: f32, voice: u32) {
+    fn header(&self, level: f32, voice: u32, notes: u64) {
         let p = self.ui.painter();
         for (i, h) in [8., 17., 26., 13., 6.].into_iter().enumerate() {
             p.rect_filled(
@@ -156,7 +209,19 @@ impl View<'_> {
             GOLD,
         );
         p.rect_filled(self.rect(419., 66., 1., 60.), 0., TRACK);
-        let note = if voice == 0 {
+        let note = if notes.count_ones() > 1 {
+            let names: Vec<_> = (0..53)
+                .filter(|i| notes & (1u64 << i) != 0)
+                .map(|i| note_name(i + 36))
+                .collect();
+            names
+                .chunks(3)
+                .map(|row| row.join(" "))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if notes != 0 {
+            note_name(notes.trailing_zeros() as u8 + 36)
+        } else if voice == 0 {
             "–".to_string()
         } else {
             note_name((voice >> 8) as u8)
@@ -165,7 +230,7 @@ impl View<'_> {
             self.point(477., 80.),
             Align2::CENTER_CENTER,
             note,
-            FontId::monospace(32.),
+            FontId::monospace(if notes.count_ones() > 1 { 12. } else { 32. }),
             TEXT,
         );
         p.text(
@@ -309,8 +374,19 @@ impl View<'_> {
         self.ui
             .painter()
             .rect_filled(self.rect(20., 530., 512., 1.), 0., TRACK);
-        self.value(529., 556., "Double-click to reset", MUTED);
+        let hint = self.ui.painter().text(
+            self.point(529., 556.),
+            Align2::RIGHT_CENTER,
+            "Double-click to reset",
+            FontId::proportional(13.),
+            MUTED,
+        );
+        #[cfg(all(test, feature = "polyphonic"))]
+        assert!(hint.left() >= self.point(358. + 12., 556.).x);
+        let _ = hint;
         self.toggle(22., 556., 98., "Pass DI", &c.dry);
+        #[cfg(feature = "polyphonic")]
+        self.toggle(252., 556., 106., "Polyphonic", &c.polyphonic);
         self.toggle(128., 556., 112., "Fixed A4 test", &c.probe);
     }
     fn velocity_sliders(&mut self, c: &Controls, fixed: bool) {
@@ -366,7 +442,80 @@ impl NiceEguiApp for App {
             setter: context.param_setter(),
         };
         self.level = f32::from_bits(self.meters.peak.swap(0, Relaxed)).max(self.level * 0.85);
-        view.header(self.level, self.meters.voice.load(Relaxed));
+        view.header(
+            self.level,
+            self.meters.voice.load(Relaxed),
+            self.meters.notes.load(Relaxed),
+        );
+        #[cfg(feature = "polyphonic")]
+        if self.controls.polyphonic.value() && !self.controls.probe.value() {
+            match self.meters.backend.load(Relaxed) {
+                0 if self.controls.tuning.value() != 440. => {
+                    view.label(185., 25., "Set A4 to 440 Hz", 13., GOLD)
+                }
+                0 => view.label(185., 25., "Model unavailable", 13., GOLD),
+                1 => {}
+                n => view.label(185., 25., &format!("Resets: {}", n - 1), 13., GOLD),
+            }
+        }
+        #[cfg(all(feature = "polyphonic", windows))]
+        {
+            let rect = view.rect(365., 12., 108., 26.);
+            let response = ui.interact(rect, ui.scope_id().with("checkpoint"), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 5., if response.hovered() { TRACK } else { PANEL });
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Import Model",
+                FontId::proportional(13.),
+                TEXT,
+            );
+            let job = &mut self.import_job.0;
+            if response.clicked() && job.is_none() {
+                match std::thread::Builder::new()
+                    .name("gt2midi-import".into())
+                    .spawn(pick_and_import)
+                {
+                    Ok(handle) => {
+                        *job = Some(handle);
+                        self.import_status = None;
+                    }
+                    Err(_) => self.import_status = Some("Import failed"),
+                }
+            }
+            if job.as_ref().is_some_and(|handle| handle.is_finished())
+                && let Some(handle) = job.take()
+            {
+                self.import_status = match handle.join() {
+                    Ok(None) => None,
+                    Ok(Some(Ok(()))) => {
+                        context.request_restart();
+                        Some("Imported")
+                    }
+                    Ok(Some(Err(e))) => {
+                        eprintln!("gt2midi: {e}");
+                        Some("Import failed")
+                    }
+                    Err(_) => Some("Import failed"),
+                };
+            }
+            if let Some(status) = self.import_status {
+                response.on_hover_text(status);
+                if !self.controls.polyphonic.value() || self.controls.probe.value() {
+                    view.label(185., 25., status, 13., MUTED);
+                } else if status == "Import failed" {
+                    ui.painter().rect_filled(rect, 5., PANEL);
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        status,
+                        FontId::proportional(13.),
+                        GOLD,
+                    );
+                }
+            }
+        }
         view.controls(&self.controls);
     }
 }
@@ -438,6 +587,8 @@ mod tests {
             }
             f32::from_bits(host.0.load(Relaxed))
         };
+        #[cfg(feature = "polyphonic")]
+        assert_eq!(click(pos2(305., 556.)), 1.);
         assert_eq!(click(pos2(460., 376.)), 1.);
         assert!((click(pos2(290., 195.)) - 0.5).abs() < 0.001);
     }
@@ -498,6 +649,10 @@ mod tests {
             meters: Arc::default(),
             context: None,
             drag: None,
+            #[cfg(all(feature = "polyphonic", windows))]
+            import_job: ImportJob::default(),
+            #[cfg(all(feature = "polyphonic", windows))]
+            import_status: None,
             level: 0.9,
         };
         app.meters.input(&[0.8]);
