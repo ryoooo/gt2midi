@@ -128,6 +128,7 @@ We tested the packaged plugin locally on Windows x64 with [clap-validator 0.4.1]
 
 | Version | Sample rate | Passed | Failed | Warnings | Skipped |
 |---|---:|---:|---:|---:|---:|
+| v0.2.2 | 48 kHz | 32 | 0 | 0 | 11 |
 | v0.2.1 | 48 kHz | 32 | 0 | 0 | 11 |
 
 The validator skipped one Unix-only check and ten checks for unsupported features. This run used no model, so it did not assess polyphonic tracking accuracy or latency.
