@@ -14,6 +14,7 @@ use std::{io::Read, path::Path, sync::Arc};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HOP: usize = 128;
 const P: usize = 53;
+const ONSET: f32 = 0.85;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 fn read_checkpoint(path: &Path) -> Result<Vec<u8>> {
     if !path
@@ -107,7 +108,6 @@ struct Key {
     blocked: bool,
     held: bool,
     quiet: u8,
-    gap: u8,
 }
 pub struct Model {
     front: gdi2m::Front,
@@ -160,8 +160,7 @@ impl Model {
         self.states = outputs.into_iter().skip(2).map(|(_, x)| x).collect();
         let mut count = 0;
         for (i, k) in self.keys.iter_mut().enumerate() {
-            k.gap = k.gap.saturating_sub(1);
-            if on[i] < 0.425 {
+            if on[i] < ONSET / 2. {
                 k.blocked = false
             }
             k.quiet = if sus[i] < 0.35 {
@@ -178,11 +177,11 @@ impl Model {
         let mut order: [usize; P] = std::array::from_fn(|i| i);
         order.sort_unstable_by(|&i, &j| on[j].total_cmp(&on[i]));
         for i in order {
-            if on[i] < 0.85 {
+            if on[i] < ONSET {
                 break;
             }
             let k = &mut self.keys[i];
-            if k.blocked || k.gap > 0 {
+            if k.blocked {
                 continue;
             }
             if k.held {
@@ -196,7 +195,6 @@ impl Model {
                 held: true,
                 blocked: true,
                 quiet: 0,
-                gap: 2,
             };
             event(i as u8 + 36, true);
         }
@@ -234,7 +232,48 @@ impl Drop for Worker {
     }
 }
 impl Worker {
-    pub(crate) fn start(root: &Path) -> Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn simulated() -> Self {
+        let shared = Arc::new(Shared {
+            epoch: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+            audio: ArrayQueue::new(4),
+            results: ArrayQueue::new(4),
+        });
+        let q = shared.clone();
+        let handle = thread::spawn(move || {
+            while !q.stop.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+        });
+        Self {
+            shared,
+            handle: Some(handle),
+            block: [0.; 256],
+            pos: 0,
+            epoch: 0,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn inject_attack(&self, peak: f32) {
+        let mut changes = [(0, false, 0.); 12];
+        changes[0] = (60, true, peak);
+        self.shared.results.push((self.epoch, changes)).unwrap();
+    }
+    #[cfg(test)]
+    pub(crate) fn stop_for_test(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        while !self.handle.as_ref().unwrap().is_finished() {
+            thread::yield_now();
+        }
+    }
+
+    pub(crate) fn start(root: &Path, max_block: usize) -> Result<Self> {
+        // Reserve one host callback plus headroom for the previous callback.
+        let capacity = (2 * max_block.div_ceil(256)).max(4);
+        if capacity > 8192 {
+            return Err("host block size exceeds the inference queue memory limit".into());
+        }
         let mut model = Model::load(root, 4)?;
         for _ in 0..80 {
             model.step(&[0.; 128], |_, _| {})?;
@@ -247,8 +286,8 @@ impl Worker {
         let shared = Arc::new(Shared {
             epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
-            audio: ArrayQueue::new(4),
-            results: ArrayQueue::new(4),
+            audio: ArrayQueue::new(capacity),
+            results: ArrayQueue::new(capacity),
         });
         let q = shared.clone();
         let handle = thread::Builder::new()
@@ -280,12 +319,11 @@ impl Worker {
                     samples[40..].copy_from_slice(&block);
                     let x = std::array::from_fn(|i| halfband(&samples[2 * i..2 * i + 41]));
                     let peak = block.into_iter().map(f32::abs).fold(0., f32::max);
-                    let velocity = (peak * 2.).sqrt().clamp(0.05, 1.);
                     let mut changes = [(0, false, 0.); 12];
                     let mut len = 0;
                     if model
                         .step(&x, |note, on| {
-                            changes[len] = (note, on, velocity);
+                            changes[len] = (note, on, peak);
                             len += 1;
                         })
                         .is_err()
@@ -330,13 +368,17 @@ impl Worker {
         self.pos = 0;
         self.shared.audio.push((self.epoch, self.block)).is_ok()
     }
+    pub(crate) fn running(&self) -> bool {
+        self.handle.as_ref().is_some_and(|h| !h.is_finished())
+    }
+    pub(crate) fn capacity(&self) -> usize {
+        self.shared.results.capacity()
+    }
     pub(crate) fn poll(&self) -> std::result::Result<Option<Changes>, ()> {
-        if self.shared.epoch.load(Ordering::Acquire) != self.epoch
-            || self.handle.as_ref().is_none_or(|h| h.is_finished())
-        {
+        if self.shared.epoch.load(Ordering::Acquire) != self.epoch {
             return Err(());
         }
-        for _ in 0..4 {
+        for _ in 0..self.capacity() {
             let Some((epoch, changes)) = self.shared.results.pop() else {
                 break;
             };

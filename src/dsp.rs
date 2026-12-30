@@ -188,9 +188,32 @@ impl Engine {
         &mut self,
         root: &std::path::Path,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        self.worker = Some(crate::model::Worker::start(root)?);
+        self.detach_model();
+        self.start_model(root, 2048)
+    }
+    #[cfg(feature = "polyphonic")]
+    pub(crate) fn detach_model(&mut self) {
+        self.worker = None;
+        self.neural = false;
+        self.overruns = 0;
         self.reset();
+    }
+    #[cfg(feature = "polyphonic")]
+    pub(crate) fn start_model(
+        &mut self,
+        root: &std::path::Path,
+        max_block: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.worker = Some(crate::model::Worker::start(root, max_block)?);
         Ok(())
+    }
+    #[cfg(feature = "polyphonic")]
+    fn recover_overrun(&mut self, blocked: bool, send: &mut impl FnMut(u32, Event) -> bool) {
+        self.overruns = self.overruns.saturating_add(1);
+        self.reset();
+        if !blocked {
+            self.deliver(0, send);
+        }
     }
     #[cfg(feature = "polyphonic")]
     fn infer(&mut self, input: &[f32], s: Settings, mut send: impl FnMut(u32, Event) -> bool) {
@@ -200,16 +223,9 @@ impl Engine {
         // Consume all batches ready at block start. A rejected event still
         // stops delivery for this block, but not desired-state updates.
         let mut blocked = false;
-        for batch in 0..4 {
+        for batch in 0..self.worker.as_ref().unwrap().capacity() {
             match self.worker.as_ref().unwrap().poll() {
-                Err(()) => {
-                    self.overruns = self.overruns.saturating_add(1);
-                    self.reset();
-                    if !blocked {
-                        self.deliver(0, &mut send);
-                    }
-                    return;
-                }
+                Err(()) => return self.recover_overrun(blocked, &mut send),
                 Ok(None) => {
                     if batch == 0 {
                         blocked = !self.deliver(0, &mut send);
@@ -217,7 +233,7 @@ impl Engine {
                     break;
                 }
                 Ok(Some(changes)) => {
-                    for (note, on, velocity) in changes {
+                    for (note, on, peak) in changes {
                         if note == 0 {
                             break;
                         }
@@ -228,13 +244,13 @@ impl Engine {
                                 }
                             }
                         } else if (s.min..=s.max).contains(&note)
-                            && velocity * velocity * 0.5 >= s.threshold
+                            && peak >= s.threshold
                             && let Some(slot) = self.wanted.iter_mut().find(|v| v.is_none())
                         {
                             *slot = Some(Voice {
                                 id: self.next_id,
                                 note,
-                                velocity,
+                                velocity: (peak * 2.).sqrt().clamp(0.05, 1.),
                             });
                             self.next_id = self.next_id.checked_add(1).unwrap_or(0);
                         }
@@ -248,12 +264,7 @@ impl Engine {
         let worker = self.worker.as_mut().unwrap();
         for &v in input {
             if !worker.push(if v.is_finite() { v } else { 0. }) {
-                self.overruns = self.overruns.saturating_add(1);
-                self.reset();
-                if !blocked {
-                    self.deliver(0, &mut send);
-                }
-                break;
+                return self.recover_overrun(blocked, &mut send);
             }
         }
     }
@@ -293,7 +304,13 @@ impl Engine {
         self.probe = s.probe;
         #[cfg(feature = "polyphonic")]
         {
-            let neural = mode && self.worker.is_some() && s.a4 == 440.;
+            // Keep a stopped worker until reactivation so the audio thread never joins it.
+            let neural = mode
+                && s.a4 == 440.
+                && self
+                    .worker
+                    .as_ref()
+                    .is_some_and(crate::model::Worker::running);
             if self.neural != neural {
                 self.reset();
                 self.neural = neural;
@@ -359,6 +376,39 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "polyphonic")]
+    #[test]
+    fn gate_uses_raw_peak_and_stopped_worker_releases_once() {
+        let mut e = Engine {
+            worker: Some(crate::model::Worker::simulated()),
+            ..Default::default()
+        };
+        let settings = Settings {
+            polyphonic: true,
+            threshold: 0.001,
+            ..Default::default()
+        };
+        e.process(&[0.], settings, |_, _| true);
+        let mut events = Vec::new();
+        let mut send = |_, event| {
+            events.push(event);
+            true
+        };
+        for peak in [0.0008, 0.001] {
+            e.worker.as_ref().unwrap().inject_attack(peak);
+            e.process(&[0.], settings, &mut send);
+        }
+        e.worker.as_mut().unwrap().stop_for_test();
+        for _ in 0..3 {
+            e.process(&[0.], settings, &mut send);
+        }
+        assert!(!e.neural);
+        assert_eq!(e.overruns, 0);
+        assert!(
+            matches!(events.as_slice(), [Event::On { note: 60, velocity: 0.05, id: a }, Event::Off {note: 60, id: b}] if a == b)
+        );
+    }
 
     #[test]
     fn retries_only_unaccepted_releases_after_a_six_note_reset() {
