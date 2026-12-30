@@ -2,6 +2,19 @@
 /docs/
 /target/
 *.clap
+*.gtmodel
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.safetensors
+*.zip
+*.whl
+*_front.bin
+*.mid
+*.midi
 *.dll
 *.pdb
 

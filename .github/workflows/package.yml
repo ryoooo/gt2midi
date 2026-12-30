@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: cargo test --release --locked
+      - run: cargo test --release --locked --features polyphonic
       - run: python scripts/test_package.py
       - run: python scripts/package.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

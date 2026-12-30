@@ -8,6 +8,7 @@ pub struct Settings {
     pub max: u8,
     pub a4: f32,
     pub confirmations: u8,
+    pub polyphonic: bool,
     pub probe: bool,
 }
 impl Default for Settings {
@@ -18,6 +19,7 @@ impl Default for Settings {
             max: 88,
             a4: 440.,
             confirmations: 2,
+            polyphonic: false,
             probe: false,
         }
     }
@@ -165,18 +167,104 @@ impl Tracker {
 
 #[derive(Default)]
 pub struct Engine {
+    #[cfg(feature = "polyphonic")]
+    worker: Option<crate::model::Worker>,
+    #[cfg(feature = "polyphonic")]
+    pub(crate) neural: bool,
+    #[cfg(feature = "polyphonic")]
+    pub(crate) overruns: u32,
     tracker: Tracker,
     next_id: i32,
-    wanted: Option<Voice>,
-    sent: Option<Voice>,
+    wanted: [Option<Voice>; 6],
+    mode: bool,
+    range: (u8, u8),
+    sent: [Option<Voice>; 6],
     probe: bool,
 }
 
 impl Engine {
+    #[cfg(feature = "polyphonic")]
+    pub fn attach_model(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.worker = Some(crate::model::Worker::start(root)?);
+        self.reset();
+        Ok(())
+    }
+    #[cfg(feature = "polyphonic")]
+    fn infer(&mut self, input: &[f32], s: Settings, mut send: impl FnMut(u32, Event) -> bool) {
+        if input.is_empty() {
+            return;
+        }
+        // Consume all batches ready at block start. A rejected event still
+        // stops delivery for this block, but not desired-state updates.
+        let mut blocked = false;
+        for batch in 0..4 {
+            match self.worker.as_ref().unwrap().poll() {
+                Err(()) => {
+                    self.overruns = self.overruns.saturating_add(1);
+                    self.reset();
+                    if !blocked {
+                        self.deliver(0, &mut send);
+                    }
+                    return;
+                }
+                Ok(None) => {
+                    if batch == 0 {
+                        blocked = !self.deliver(0, &mut send);
+                    }
+                    break;
+                }
+                Ok(Some(changes)) => {
+                    for (note, on, velocity) in changes {
+                        if note == 0 {
+                            break;
+                        }
+                        if !on {
+                            for slot in &mut self.wanted {
+                                if slot.is_some_and(|v| v.note == note) {
+                                    *slot = None;
+                                }
+                            }
+                        } else if (s.min..=s.max).contains(&note)
+                            && velocity * velocity * 0.5 >= s.threshold
+                            && let Some(slot) = self.wanted.iter_mut().find(|v| v.is_none())
+                        {
+                            *slot = Some(Voice {
+                                id: self.next_id,
+                                note,
+                                velocity,
+                            });
+                            self.next_id = self.next_id.checked_add(1).unwrap_or(0);
+                        }
+                    }
+                    if !blocked {
+                        blocked = !self.deliver(0, &mut send);
+                    }
+                }
+            }
+        }
+        let worker = self.worker.as_mut().unwrap();
+        for &v in input {
+            if !worker.push(if v.is_finite() { v } else { 0. }) {
+                self.overruns = self.overruns.saturating_add(1);
+                self.reset();
+                if !blocked {
+                    self.deliver(0, &mut send);
+                }
+                break;
+            }
+        }
+    }
     /// Preserve the last accepted note so the next nonempty block can release it.
     pub fn reset(&mut self) {
         self.tracker.restart(false);
-        self.wanted = None;
+        self.wanted.fill(None);
+        #[cfg(feature = "polyphonic")]
+        if let Some(w) = self.worker.as_mut() {
+            w.reset();
+        }
     }
 
     /// Offsets are relative to this block. A rejected event stops delivery for
@@ -187,26 +275,51 @@ impl Engine {
         s: Settings,
         mut send: impl FnMut(u32, Event) -> bool,
     ) {
+        let mode = s.polyphonic && !s.probe;
         if self.probe != s.probe
+            || self.mode != mode
+            || (mode && self.range != (s.min, s.max))
             || (!s.probe
                 && self
                     .wanted
-                    .is_some_and(|v| !(s.min..=s.max).contains(&v.note)))
+                    .iter()
+                    .flatten()
+                    .any(|v| !(s.min..=s.max).contains(&v.note)))
         {
             self.reset();
         }
+        self.range = (s.min, s.max);
+        self.mode = mode;
         self.probe = s.probe;
+        #[cfg(feature = "polyphonic")]
+        {
+            let neural = mode && self.worker.is_some() && s.a4 == 440.;
+            if self.neural != neural {
+                self.reset();
+                self.neural = neural;
+            }
+            if neural {
+                return self.infer(input, s, send);
+            }
+        }
+        // A requested chord mode must never run the single-note tracker.
+        if mode {
+            if !input.is_empty() {
+                self.deliver(0, &mut send);
+            }
+            return;
+        }
         let mut blocked = false;
         for (i, &x) in input.iter().enumerate() {
             let x = if x.is_finite() { x } else { 0. };
-            let change = self.tracker.step(x, s, self.wanted.map(|v| v.note));
+            let change = self.tracker.step(x, s, self.wanted[0].map(|v| v.note));
             match change {
                 Some(Change::Start(note, velocity)) => {
                     let id = self.next_id;
                     self.next_id = id.checked_add(1).unwrap_or(0);
-                    self.wanted = Some(Voice { id, note, velocity });
+                    self.wanted[0] = Some(Voice { id, note, velocity });
                 }
-                Some(Change::Stop) => self.wanted = None,
+                Some(Change::Stop) => self.wanted[0] = None,
                 None if i != 0 => continue,
                 None => {} // Retry outstanding events at the start of a block.
             }
@@ -217,21 +330,68 @@ impl Engine {
     }
 
     fn deliver(&mut self, offset: u32, send: &mut impl FnMut(u32, Event) -> bool) -> bool {
-        if self.sent.map(|v| v.id) == self.wanted.map(|v| v.id) {
-            return true;
-        }
-        if let Some(Voice { id, note, .. }) = self.sent {
-            if !send(offset, Event::Off { id, note }) {
-                return false;
+        for slot in &mut self.sent {
+            if let Some(Voice { id, note, .. }) = *slot
+                && !self.wanted.iter().flatten().any(|v| v.id == id)
+            {
+                if !send(offset, Event::Off { id, note }) {
+                    return false;
+                }
+                *slot = None;
             }
-            self.sent = None;
         }
-        if let Some(Voice { id, note, velocity }) = self.wanted {
+        for &v in self.wanted.iter().flatten() {
+            if self.sent.iter().flatten().any(|w| w.id == v.id) {
+                continue;
+            }
+            let Voice { id, note, velocity } = v;
             if !send(offset, Event::On { id, note, velocity }) {
                 return false;
             }
-            self.sent = self.wanted;
+            if let Some(slot) = self.sent.iter_mut().find(|v| v.is_none()) {
+                *slot = Some(v);
+            }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_only_unaccepted_releases_after_a_six_note_reset() {
+        let mut e = Engine {
+            wanted: std::array::from_fn(|i| {
+                Some(Voice {
+                    id: i as i32,
+                    note: 40 + i as u8,
+                    velocity: 0.5,
+                })
+            }),
+            ..Default::default()
+        };
+        assert!(e.deliver(0, &mut |_, _| true));
+        e.reset();
+        let mut released = Vec::new();
+        for limit in [2, 6] {
+            e.process(&[0.; 64], Settings::default(), |offset, event| {
+                assert_eq!(offset, 0);
+                let Event::Off { id, note } = event else {
+                    panic!()
+                };
+                if released.len() == limit {
+                    return false;
+                }
+                released.push((id, note));
+                true
+            });
+            assert_eq!(released.len(), limit);
+        }
+        assert_eq!(
+            released,
+            [(0, 40), (1, 41), (2, 42), (3, 43), (4, 44), (5, 45)]
+        );
     }
 }

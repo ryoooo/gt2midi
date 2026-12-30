@@ -1,6 +1,10 @@
 mod controls;
 pub mod dsp;
 mod editor;
+#[cfg(feature = "polyphonic")]
+pub mod model;
+#[cfg(feature = "polyphonic")]
+pub use model as gdi2m;
 mod pitch;
 
 use controls::{Controls, Velocity};
@@ -33,6 +37,20 @@ fn clap_note(timing: u32, event: Event, response: Velocity) -> NoteEvent<()> {
             key: Key::Number(note),
             velocity: 0.,
         },
+    }
+}
+
+#[cfg(feature = "polyphonic")]
+impl Gt {
+    fn activate_neural(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if !root.is_file() {
+            return Ok(());
+        }
+        model::init_runtime()?;
+        self.engine.attach_model(root)
     }
 }
 
@@ -73,7 +91,14 @@ impl Plugin for Gt {
         c: &BufferConfig,
         _: &mut impl ActivateContext<Self>,
     ) -> bool {
-        c.sample_rate == SAMPLE_RATE as f32
+        if c.sample_rate != SAMPLE_RATE as f32 {
+            return false;
+        }
+        #[cfg(feature = "polyphonic")]
+        if let Err(e) = model::installed().and_then(|p| self.activate_neural(&p)) {
+            eprintln!("gt2midi: {e}, polyphonic tracking unavailable");
+        }
+        true
     }
     fn reset(&mut self) {
         self.engine.reset();
@@ -102,6 +127,15 @@ impl Plugin for Gt {
                     true
                 });
         }
+        #[cfg(feature = "polyphonic")]
+        self.meters.backend.store(
+            if self.engine.neural {
+                self.engine.overruns.saturating_add(1)
+            } else {
+                0
+            },
+            std::sync::atomic::Ordering::Relaxed,
+        );
         if !self.controls.dry.value() {
             for channel in channels {
                 channel.fill(0.);
@@ -182,4 +216,47 @@ mod tests {
         assert_eq!(response.apply(0.1), 0.4);
         assert_eq!(response.apply(1.), 0.4);
     }
+}
+
+#[cfg(all(test, feature = "polyphonic", windows))]
+#[test]
+#[ignore = "requires local .pt weights and ONNX Runtime"]
+fn local_model_import_and_activation() {
+    let dir = std::path::Path::new("target/import-test");
+    std::fs::create_dir_all(dir).unwrap();
+    let dest = dir.join("model.pt");
+    let source = std::path::Path::new("target/gdi2m-0.1.0/gdi2m_torch.pt");
+    model::import(source, &dest).unwrap();
+    let broken = dir.join("truncated.pt");
+    std::fs::write(&broken, b"PK").unwrap();
+    assert!(model::import(&broken, &dest).is_err());
+    assert_eq!(
+        std::fs::read(source).unwrap(),
+        std::fs::read(&dest).unwrap()
+    );
+    let mut gt = Gt::default();
+    gt.activate_neural(&dest).unwrap();
+    gt.engine.process(
+        &[0.; 128],
+        dsp::Settings {
+            polyphonic: true,
+            ..Default::default()
+        },
+        |_, _| true,
+    );
+    assert!(gt.engine.neural);
+}
+
+#[cfg(all(test, feature = "polyphonic", windows))]
+#[test]
+#[ignore = "requires custom.pt saved using POLYPHONIC.md and ONNX Runtime"]
+fn custom_state_dict_import() {
+    let dir = std::path::Path::new("target/import-test");
+    std::fs::create_dir_all(dir).unwrap();
+    let dest = dir.join("custom.pt");
+    let source = std::path::Path::new("target/gdi2m-0.1.0/custom.pt");
+    model::import(source, &dest).unwrap();
+    let mut gt = Gt::default();
+    gt.activate_neural(&dest).unwrap();
+    assert_eq!(std::fs::read(source).unwrap(), std::fs::read(dest).unwrap());
 }

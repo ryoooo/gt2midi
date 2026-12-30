@@ -1,10 +1,45 @@
+import tempfile
 import unittest
 from pathlib import Path
 
-from package import archive, check
+from package import archive, check, notices
+
+
+class NoticesTests(unittest.TestCase):
+    def test_musl_notice_stops_before_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src/fmt/time/datetime.rs"
+            src.parent.mkdir(parents=True)
+            (Path(tmp) / "LICENSE").write_text("outer license", encoding="utf-8")
+            src.write_text("// musl\n// Rich Felker\n\nuse std::fmt;", encoding="utf-8")
+            pkg = {"name": "tracing-subscriber", "version": "1", "manifest_path": str(Path(tmp) / "Cargo.toml")}
+            data = notices({"packages": [pkg]})
+            self.assertIn(b"Rich Felker", data)
+            self.assertNotIn(b"use std", data)
+
+    def test_combined_licenses(self):
+        for name, licenses in [
+            ("tracing-core", ["LICENSE", "src/spin/LICENSE"]),
+            ("dpi", ["LICENSE", "LICENSE-LIBM-MIT"]),
+            ("unicode-ident", ["LICENSE-MIT", "LICENSE-UNICODE"]),
+            ("unicode-properties", ["LICENSE-MIT", "LICENSE-UNICODE"]),
+        ]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                for filename in licenses:
+                    (Path(tmp) / filename).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / filename).write_text(f"<{filename}>", encoding="utf-8")
+                pkg = {"name": name, "version": "1", "manifest_path": str(Path(tmp) / "Cargo.toml")}
+                data = notices({"packages": [pkg]})
+                for filename in licenses:
+                    self.assertIn(f"<{filename}>".encode(), data)
 
 
 class PrivacyTests(unittest.TestCase):
+    def test_vendor_exception_requires_exact_bytes(self):
+        for name in ("onnxruntime.dll", "licenses/onnxruntime-ThirdPartyNotices.txt"):
+            with self.assertRaises(ValueError):
+                check(name, b"replacement")
+
     def test_rejects_private_strings_in_binary_data(self):
         for text in [
             r"D:\Users\example\src\plugin.rs",

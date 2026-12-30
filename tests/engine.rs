@@ -258,3 +258,63 @@ fn muted_gap_releases_before_same_note_returns() {
         );
     }
 }
+
+#[test]
+fn poly_without_a_model_releases_mono_and_stays_silent() {
+    let mut e = Engine::default();
+    let x = tone(64, 0.2);
+    let mut events = Vec::new();
+    let mut send = |_, ev| {
+        events.push(ev);
+        true
+    };
+    e.process(&x, Settings::default(), &mut send);
+    let poly = Settings {
+        polyphonic: true,
+        ..Default::default()
+    };
+    e.process(&x, poly, &mut send);
+    e.process(&x, poly, &mut send);
+    e.process(&x, Settings::default(), &mut send);
+    assert!(
+        matches!(events.as_slice(),[On{id:a,note:64,..},Off{id:b,note:64},On{note:64,..}] if a==b)
+    );
+}
+
+#[cfg(feature = "polyphonic")]
+#[test]
+#[ignore = "requires local model, ORT_DYLIB_PATH, and Guitar-TECHS DI"]
+fn neural_worker_plays_and_releases_chord() {
+    let mut engine = Engine::default();
+    engine
+        .attach_model(std::path::Path::new("target/gdi2m-0.1.0/gdi2m_torch.pt"))
+        .unwrap();
+    let mut data = hound::WavReader::open("target/di/7.wav")
+        .unwrap()
+        .samples::<f32>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    data.resize(data.len() + 24000, 0.);
+    let mut held = std::collections::BTreeMap::new();
+    let mut notes = Vec::new();
+    let s = Settings {
+        polyphonic: true,
+        ..Default::default()
+    };
+    for block in data.chunks(128) {
+        engine.process(block, s, |_, ev| {
+            match ev {
+                On { id, note, .. } => {
+                    notes.push(note);
+                    assert!(held.insert(id, note).is_none());
+                }
+                Off { id, note } => assert_eq!(held.remove(&id), Some(note)),
+            }
+            true
+        });
+        // Give the worker headroom even on a busy development machine.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(held.is_empty());
+    assert_eq!(notes, [51, 58, 61, 67]);
+}
