@@ -1,5 +1,4 @@
 mod common;
-use gt2midi::model::Model;
 use std::time::Instant;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cases: &[(&str, &[u8])] = &[
@@ -38,11 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut exact = 0;
         for trial in 0..16 {
             let mut data = vec![0.; 12000];
-            let mut model =
-                Model::load(std::path::Path::new("target/gdi2m-0.1.0/gdi2m_torch.pt"), 4)?;
-            for _ in 0..80 {
-                model.step(&[0.; 128], |_, _| {})?;
-            }
+            let mut model = common::warmed_model()?;
             let gap = [0, 96, 240, 480][trial % 4];
             for (k, &note) in notes.iter().enumerate() {
                 let step =
@@ -60,10 +55,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let now = Instant::now();
                 let t = (b + 1) * block;
                 model.step(&common::hop(&data, b), |note, on| {
+                    held[note as usize] = on;
                     if on {
                         start.get_or_insert(t);
                         total += 1;
-                        held[note as usize] = true;
                         if let Some(k) = notes.iter().position(|&n| n == note) {
                             let dt = t as i32 - (k * gap) as i32;
                             if !seen[note as usize] && (0..=2400).contains(&dt) {
@@ -71,8 +66,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 delays.push(dt);
                             }
                         }
-                    } else {
-                        held[note as usize] = false;
                     }
                 })?;
                 worst = worst.max(now.elapsed().as_micros());

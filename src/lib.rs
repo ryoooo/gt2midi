@@ -44,13 +44,19 @@ fn clap_note(timing: u32, event: Event, response: Velocity) -> NoteEvent<()> {
 impl Gt {
     fn activate_neural(
         &mut self,
-        root: &std::path::Path,
+        root: Result<std::path::PathBuf, Box<dyn std::error::Error>>,
+        max_block: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.engine.detach_model();
+        self.meters
+            .backend
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        let root = root?;
         if !root.is_file() {
             return Ok(());
         }
         model::init_runtime()?;
-        self.engine.attach_model(root)
+        self.engine.start_model(&root, max_block)
     }
 }
 
@@ -95,7 +101,7 @@ impl Plugin for Gt {
             return false;
         }
         #[cfg(feature = "polyphonic")]
-        if let Err(e) = model::installed().and_then(|p| self.activate_neural(&p)) {
+        if let Err(e) = self.activate_neural(model::installed(), c.max_buffer_size as usize) {
             eprintln!("gt2midi: {e}, polyphonic tracking unavailable");
         }
         true
@@ -235,7 +241,7 @@ fn local_model_import_and_activation() {
         std::fs::read(&dest).unwrap()
     );
     let mut gt = Gt::default();
-    gt.activate_neural(&dest).unwrap();
+    gt.activate_neural(Ok(dest.clone()), 2048).unwrap();
     gt.engine.process(
         &[0.; 128],
         dsp::Settings {
@@ -245,6 +251,18 @@ fn local_model_import_and_activation() {
         |_, _| true,
     );
     assert!(gt.engine.neural);
+    let poly = dsp::Settings {
+        polyphonic: true,
+        ..Default::default()
+    };
+    gt.activate_neural(Ok(dir.join("missing-model.pt")), 2048)
+        .unwrap();
+    gt.engine.process(&[0.; 128], poly, |_, _| true);
+    assert!(!gt.engine.neural);
+    gt.activate_neural(Ok(dest), 2048).unwrap();
+    assert!(gt.activate_neural(Ok(broken), 2048).is_err());
+    gt.engine.process(&[0.; 128], poly, |_, _| true);
+    assert!(!gt.engine.neural);
 }
 
 #[cfg(all(test, feature = "polyphonic", windows))]
@@ -257,6 +275,6 @@ fn custom_state_dict_import() {
     let source = std::path::Path::new("target/gdi2m-0.1.0/custom.pt");
     model::import(source, &dest).unwrap();
     let mut gt = Gt::default();
-    gt.activate_neural(&dest).unwrap();
+    gt.activate_neural(Ok(dest.clone()), 2048).unwrap();
     assert_eq!(std::fs::read(source).unwrap(), std::fs::read(dest).unwrap());
 }

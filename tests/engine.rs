@@ -285,6 +285,12 @@ fn poly_without_a_model_releases_mono_and_stays_silent() {
 #[test]
 #[ignore = "requires local model, ORT_DYLIB_PATH, and Guitar-TECHS DI"]
 fn neural_worker_plays_and_releases_chord() {
+    check_chord(128);
+    check_chord(2048);
+}
+
+#[cfg(feature = "polyphonic")]
+fn check_chord(block_size: usize) {
     let mut engine = Engine::default();
     engine
         .attach_model(std::path::Path::new("target/gdi2m-0.1.0/gdi2m_torch.pt"))
@@ -301,7 +307,7 @@ fn neural_worker_plays_and_releases_chord() {
         polyphonic: true,
         ..Default::default()
     };
-    for block in data.chunks(128) {
+    for block in data.chunks(block_size) {
         engine.process(block, s, |_, ev| {
             match ev {
                 On { id, note, .. } => {
@@ -313,7 +319,9 @@ fn neural_worker_plays_and_releases_chord() {
             true
         });
         // Give the worker headroom even on a busy development machine.
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(
+            (block_size / 128 * 5) as u64,
+        ));
     }
     assert!(held.is_empty());
     assert_eq!(notes, [51, 58, 61, 67]);

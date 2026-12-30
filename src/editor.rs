@@ -72,13 +72,16 @@ impl Meters {
 // frame can re-enter the plugin's window callback while the frame is borrowed.
 #[cfg(all(feature = "polyphonic", windows))]
 #[derive(Default)]
-struct ImportJob(Option<std::thread::JoinHandle<Option<Result<(), String>>>>);
+struct ImportJob {
+    handle: Option<std::thread::JoinHandle<Option<Result<(), String>>>>,
+    status: Option<&'static str>,
+}
 
 #[cfg(all(feature = "polyphonic", windows))]
 impl Drop for ImportJob {
     fn drop(&mut self) {
         // Never detach a thread executing plugin code across DLL unload.
-        if let Some(job) = self.0.take() {
+        if let Some(job) = self.handle.take() {
             let _ = job.join();
         }
     }
@@ -103,9 +106,7 @@ pub(crate) struct App {
     drag: Option<ParamPtr>,
     level: f32,
     #[cfg(all(feature = "polyphonic", windows))]
-    import_job: ImportJob,
-    #[cfg(all(feature = "polyphonic", windows))]
-    import_status: Option<&'static str>,
+    import: ImportJob,
 }
 
 pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<EguiEditor<App>> {
@@ -119,9 +120,7 @@ pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<Egu
             context: None,
             drag: None,
             #[cfg(all(feature = "polyphonic", windows))]
-            import_job: ImportJob::default(),
-            #[cfg(all(feature = "polyphonic", windows))]
-            import_status: None,
+            import: ImportJob::default(),
             level: 0.,
         },
     )
@@ -209,7 +208,8 @@ impl View<'_> {
             GOLD,
         );
         p.rect_filled(self.rect(419., 66., 1., 60.), 0., TRACK);
-        let note = if notes.count_ones() > 1 {
+        let chord = notes.count_ones() > 1;
+        let note = if chord {
             let names: Vec<_> = (0..53)
                 .filter(|i| notes & (1u64 << i) != 0)
                 .map(|i| note_name(i + 36))
@@ -230,7 +230,7 @@ impl View<'_> {
             self.point(477., 80.),
             Align2::CENTER_CENTER,
             note,
-            FontId::monospace(if notes.count_ones() > 1 { 12. } else { 32. }),
+            FontId::monospace(if chord { 12. } else { 32. }),
             TEXT,
         );
         p.text(
@@ -374,7 +374,7 @@ impl View<'_> {
         self.ui
             .painter()
             .rect_filled(self.rect(20., 530., 512., 1.), 0., TRACK);
-        let hint = self.ui.painter().text(
+        let _hint = self.ui.painter().text(
             self.point(529., 556.),
             Align2::RIGHT_CENTER,
             "Double-click to reset",
@@ -382,8 +382,7 @@ impl View<'_> {
             MUTED,
         );
         #[cfg(all(test, feature = "polyphonic"))]
-        assert!(hint.left() >= self.point(358. + 12., 556.).x);
-        let _ = hint;
+        assert!(_hint.left() >= self.point(358. + 12., 556.).x);
         self.toggle(22., 556., 98., "Pass DI", &c.dry);
         #[cfg(feature = "polyphonic")]
         self.toggle(252., 556., 106., "Polyphonic", &c.polyphonic);
@@ -448,7 +447,9 @@ impl NiceEguiApp for App {
             self.meters.notes.load(Relaxed),
         );
         #[cfg(feature = "polyphonic")]
-        if self.controls.polyphonic.value() && !self.controls.probe.value() {
+        let polyphonic = self.controls.polyphonic.value() && !self.controls.probe.value();
+        #[cfg(feature = "polyphonic")]
+        if polyphonic {
             match self.meters.backend.load(Relaxed) {
                 0 if self.controls.tuning.value() != 440. => {
                     view.label(185., 25., "Set A4 to 440 Hz", 13., GOLD)
@@ -471,7 +472,7 @@ impl NiceEguiApp for App {
                 FontId::proportional(13.),
                 TEXT,
             );
-            let job = &mut self.import_job.0;
+            let job = &mut self.import.handle;
             if response.clicked() && job.is_none() {
                 match std::thread::Builder::new()
                     .name("gt2midi-import".into())
@@ -479,15 +480,15 @@ impl NiceEguiApp for App {
                 {
                     Ok(handle) => {
                         *job = Some(handle);
-                        self.import_status = None;
+                        self.import.status = None;
                     }
-                    Err(_) => self.import_status = Some("Import failed"),
+                    Err(_) => self.import.status = Some("Import failed"),
                 }
             }
             if job.as_ref().is_some_and(|handle| handle.is_finished())
                 && let Some(handle) = job.take()
             {
-                self.import_status = match handle.join() {
+                self.import.status = match handle.join() {
                     Ok(None) => None,
                     Ok(Some(Ok(()))) => {
                         context.request_restart();
@@ -500,9 +501,9 @@ impl NiceEguiApp for App {
                     Err(_) => Some("Import failed"),
                 };
             }
-            if let Some(status) = self.import_status {
+            if let Some(status) = self.import.status {
                 response.on_hover_text(status);
-                if !self.controls.polyphonic.value() || self.controls.probe.value() {
+                if !polyphonic {
                     view.label(185., 25., status, 13., MUTED);
                 } else if status == "Import failed" {
                     ui.painter().rect_filled(rect, 5., PANEL);
@@ -650,9 +651,7 @@ mod tests {
             context: None,
             drag: None,
             #[cfg(all(feature = "polyphonic", windows))]
-            import_job: ImportJob::default(),
-            #[cfg(all(feature = "polyphonic", windows))]
-            import_status: None,
+            import: ImportJob::default(),
             level: 0.9,
         };
         app.meters.input(&[0.8]);

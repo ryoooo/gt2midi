@@ -61,9 +61,10 @@ pub(super) fn load(data: &[u8]) -> Result<Network> {
         }
         match i {
             10 | 11 => {
-                if bytes
-                    .chunks_exact(8)
-                    .any(|x| !(0..256).contains(&i64::from_le_bytes(x.try_into().unwrap())))
+                let (indices, _) = bytes.as_chunks::<8>();
+                if indices
+                    .iter()
+                    .any(|&x| !(0..256).contains(&i64::from_le_bytes(x)))
                 {
                     return Err("invalid harmonic index".into());
                 }
@@ -122,9 +123,8 @@ pub(super) fn load(data: &[u8]) -> Result<Network> {
 }
 
 fn floats(bytes: &[u8]) -> impl Iterator<Item = f32> + '_ {
-    bytes
-        .chunks_exact(4)
-        .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
+    let (words, _) = bytes.as_chunks::<4>();
+    words.iter().copied().map(f32::from_le_bytes)
 }
 struct Band {
     fft: Arc<dyn Fft<f32>>,
@@ -136,7 +136,6 @@ struct Band {
 pub(super) struct Front {
     pub(super) history: [f32; 2048],
     bands: Vec<Band>,
-    eps: f32,
 }
 impl Front {
     fn new(tensors: &[Vec<u8>]) -> Result<Self> {
@@ -165,7 +164,6 @@ impl Front {
         Ok(Self {
             history: [0.; 2048],
             bands,
-            eps: 1e-6,
         })
     }
     pub(super) fn features(&mut self, x: &[f32; HOP]) -> Vec<f32> {
@@ -184,7 +182,7 @@ impl Front {
                     .zip(&b.buf[i..])
                     .map(|(w, v)| w * v.norm_sqr())
                     .sum::<f32>();
-                result.push((power + self.eps).ln());
+                result.push((power + 1e-6).ln());
             }
         }
         result
