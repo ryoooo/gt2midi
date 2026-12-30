@@ -1,8 +1,10 @@
 name: Verify Windows release
 
 on:
+  pull_request:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -22,7 +24,10 @@ jobs:
       - run: cargo test --release --locked --features polyphonic
       - run: python scripts/test_package.py
       - run: python scripts/package.py
+      - name: Validate packaged CLAP at 48 kHz
+        run: python scripts/validate_clap.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         with:
           name: gt2midi-windows-x64
           path: |
