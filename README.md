@@ -1,6 +1,6 @@
 # gt2midi
 
-**gt2midi is a real-time guitar-to-MIDI CLAP plugin written in Rust.** Play software instruments with a standard electric guitar, without a special pickup or a virtual MIDI driver.
+**A real-time guitar-to-MIDI CLAP plugin written in Rust, designed for low-latency live performance.** Play software instruments with a standard electric guitar, without a special pickup or a virtual MIDI driver.
 
 The plugin tracks single notes from a clean mono guitar signal and translates your picking dynamics into MIDI velocity. All processing runs locally.
 
