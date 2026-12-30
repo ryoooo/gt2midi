@@ -2,7 +2,8 @@
 name = "gt2midi"
 version = "0.1.0"
 edition = "2024"
-description = "Real-time monophonic guitar-to-MIDI CLAP effect for REAPER"
+rust-version = "1.101"
+description = "A real-time guitar-to-MIDI CLAP plugin written in Rust for monophonic guitar input"
 license = "MIT"
 repository = "https://github.com/ryoooo/gt2midi"
 authors = ["ryoooo"]
@@ -11,6 +12,11 @@ authors = ["ryoooo"]
 crate-type = ["cdylib","rlib"]
 
 [dependencies]
-nice-plug = {version = "=0.4.2", default-features = false}
+nice-plug = {version = "=0.4.2", default-features = false, features = ["editor"]}
+nice-plug-egui = "=0.6.0"
+egui = { version = "=0.37.0", default-features = false, features = ["default_fonts"] }
 [dev-dependencies]
 hound = "3.5"
+
+[profile.release]
+trim-paths = "all"

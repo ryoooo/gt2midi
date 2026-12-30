@@ -1,5 +1,6 @@
 mod controls;
 pub mod dsp;
+mod editor;
 mod pitch;
 
 use controls::{Controls, Velocity};
@@ -12,6 +13,7 @@ use std::{num::NonZeroU32, sync::Arc};
 struct Gt {
     controls: Arc<Controls>,
     engine: Engine,
+    meters: Arc<editor::Meters>,
 }
 
 fn clap_note(timing: u32, event: Event, response: Velocity) -> NoteEvent<()> {
@@ -44,7 +46,12 @@ impl Plugin for Gt {
     const MIDI_OUTPUT: MidiConfig = MidiConfig::Basic;
     type SysExMessage = ();
     type BackgroundTask = ();
-    type Editor = ();
+    type Editor = nice_plug_egui::EguiEditor<editor::App>;
+
+    fn editor(&mut self, _: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        editor::create(self.controls.clone(), self.meters.clone())
+    }
+
     fn filter_state(state: &mut PluginState) {
         use nice_plug::plugin::ParamValue;
         // Older projects store the percentages as plain integers.
@@ -70,6 +77,7 @@ impl Plugin for Gt {
     }
     fn reset(&mut self) {
         self.engine.reset();
+        self.meters.reset();
     }
     fn stop_processing(&mut self) {
         self.reset()
@@ -82,11 +90,16 @@ impl Plugin for Gt {
     ) -> ProcessStatus {
         let channels = buffer.as_slice();
         if let Some(input) = channels.first() {
+            self.meters.input(input);
             let response = self.controls.velocity();
             self.engine
                 .process(input, self.controls.snapshot(), |offset, event| {
-                    ctx.try_send_event(clap_note(offset, event, response))
-                        .is_ok()
+                    let note = clap_note(offset, event, response);
+                    if ctx.try_send_event(note).is_err() {
+                        return false;
+                    }
+                    self.meters.sent(note);
+                    true
                 });
         }
         if !self.controls.dry.value() {

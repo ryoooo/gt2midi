@@ -4,31 +4,31 @@ use nice_plug::prelude::*;
 #[derive(Params)]
 pub(crate) struct Controls {
     #[id = "probe"]
-    probe: BoolParam,
+    pub(crate) probe: BoolParam,
     #[id = "dry"]
     pub(crate) dry: BoolParam,
     #[id = "gate"]
-    gate: FloatParam,
+    pub(crate) gate: FloatParam,
     #[id = "min"]
-    low: IntParam,
+    pub(crate) low: IntParam,
     #[id = "max"]
-    high: IntParam,
+    pub(crate) high: IntParam,
     #[id = "ref"]
-    tuning: FloatParam,
+    pub(crate) tuning: FloatParam,
     #[id = "speed"]
-    confirmations: IntParam,
+    pub(crate) confirmations: IntParam,
     #[id = "fixed_velocity"]
-    fixed_velocity: BoolParam,
+    pub(crate) fixed_velocity: BoolParam,
     #[id = "velocity_value"]
-    velocity_value: IntParam,
+    pub(crate) velocity_value: IntParam,
     #[id = "velocity_gain"]
-    velocity_gain: FloatParam,
+    pub(crate) velocity_gain: FloatParam,
     #[id = "velocity_curve"]
-    velocity_curve: FloatParam,
+    pub(crate) velocity_curve: FloatParam,
     #[id = "velocity_min"]
-    velocity_min: IntParam,
+    pub(crate) velocity_min: IntParam,
     #[id = "velocity_max"]
-    velocity_max: IntParam,
+    pub(crate) velocity_max: IntParam,
 }
 impl Default for Controls {
     fn default() -> Self {
