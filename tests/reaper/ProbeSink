@@ -1,0 +1,14 @@
+desc:ProbeSink
+@block
+pos=0;
+on=0;
+off=samplesblock;
+memset(0,0,2*samplesblock);
+while(midirecv(ofs,msg,k,v))(
+  (msg==144 && v>0) ? on[ofs]=k/128;
+  (msg==128 || (msg==144 && v==0)) ? off[ofs]=k/128;
+);
+@sample
+spl0=on[pos];
+spl1=off[pos];
+pos+=1;

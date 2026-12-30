@@ -1,0 +1,26 @@
+# Local development notes and build outputs
+/docs/
+/target/
+*.clap
+*.dll
+*.pdb
+
+# Local recordings and REAPER cache
+*.wav
+*.flac
+*.reapeaks
+*.rpp-bak
+*.RPP-bak
+
+# Credentials and local tooling
+.env
+.env.*
+!.env.example
+/.aws/
+/.codex/
+/.agents/
+/.idea/
+/.vscode/
+__pycache__/
+.DS_Store
+Thumbs.db

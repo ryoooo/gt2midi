@@ -1,0 +1,16 @@
+[package]
+name = "gt2midi"
+version = "0.1.0"
+edition = "2024"
+description = "Real-time monophonic guitar-to-MIDI CLAP effect for REAPER"
+license = "MIT"
+repository = "https://github.com/ryoooo/gt2midi"
+authors = ["ryoooo"]
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+nice-plug = {version = "=0.4.2", default-features = false}
+[dev-dependencies]
+hound = "3.5"
