@@ -1,5 +1,7 @@
 # gt2midi
 
+[![Verify Windows release](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml)
+
 **gt2midi is a real-time guitar-to-MIDI CLAP plugin written in Rust, with deep learning for polyphonic pitch detection.**
 
 Play software instruments with a standard electric guitar. All you need is a clean mono signal from your audio interface. No special pickup or virtual MIDI driver is required.
@@ -111,11 +113,22 @@ The project pins Rust 1.101.0 and enables Cargo's path trimming for release buil
 ```powershell
 python scripts/test_package.py
 python scripts/package.py
+python scripts/validate_clap.py
 ```
 
 The release script enables `polyphonic`, downloads the pinned Windows CPU wheel from PyPI and verifies its SHA-256. It bundles the runtime DLL and notices, checks project files for local paths and email addresses, and writes a ZIP and SHA-256 checksum to `target/dist`. Only distribute the ZIP produced by a successful run. The checks cover common patterns and cannot detect every kind of personal information.
 
-The **Verify Windows release** workflow runs manually or on a version tag. It uploads the verified files as a workflow artifact for review. Publishing a GitHub Release remains a separate step.
+The **Verify Windows release** workflow runs on pull requests, pushes to `main`, version tags and manual runs. Only tag and manual runs upload the verified files for review. Publishing a GitHub Release remains a separate step.
+
+## Validation
+
+We tested the packaged plugin locally on Windows x64 with [clap-validator 0.4.1](https://github.com/free-audio/clap-validator/releases/tag/0.4.1). The validation script changes the validator's default host rate to 48 kHz and excludes `process-varying-sample-rates`. The validator stays outside the release ZIP.
+
+| Version | Sample rate | Passed | Failed | Warnings | Skipped |
+|---|---:|---:|---:|---:|---:|
+| v0.2.1 | 48 kHz | 32 | 0 | 0 | 11 |
+
+The validator skipped one Unix-only check and ten checks for unsupported features. This run used no model, so it did not assess polyphonic tracking accuracy or latency.
 
 ## License
 
