@@ -37,7 +37,11 @@ Weights are supplied separately. No Python installation is required. See [suppor
 
 ### Apple Silicon (experimental, macOS 14 or later)
 
-Run REAPER natively on Apple Silicon. Extract the `macos-arm64` ZIP and copy the entire `gt2midi.clap` bundle to `~/Library/Audio/Plug-Ins/CLAP/`. Rescan plugins in REAPER and set the audio device to **48 kHz**. The bundle is ad-hoc signed and not notarized, so macOS may block loading it. ONNX Runtime 1.32.0 is inside the bundle. For polyphonic tracking, follow the [model import steps](POLYPHONIC.md#import-weights).
+1. Download the `macos-arm64` ZIP from [Releases](https://github.com/ryoooo/gt2midi/releases) and extract it.
+2. Copy the entire `gt2midi.clap` bundle to `~/Library/Audio/Plug-Ins/CLAP/`. It includes ONNX Runtime 1.32.0. For chord detection, [import the model weights](POLYPHONIC.md#import-weights).
+3. Run REAPER natively on Apple Silicon, rescan plugins and set your audio device to **48 kHz**.
+
+The plugin is ad-hoc signed and has not been notarized by Apple. macOS may block it from loading. Intel Macs and Rosetta are unsupported.
 
 **We haven't tested this build in REAPER on a Mac yet.** Please [share feedback in issue #13](https://github.com/ryoooo/gt2midi/issues/13) with your Mac chip, macOS and REAPER versions, and whether plugin scanning, single-note tracking, model import and chord detection worked. If something failed, please include the error message.
 
@@ -142,14 +146,15 @@ The **Verify releases** workflow runs on pull requests, pushes to `main`, versio
 
 ## Validation
 
-We tested the packaged plugin locally on Windows x64 with [clap-validator 0.4.1](https://github.com/free-audio/clap-validator/releases/tag/0.4.1). The validation script changes the validator's default host rate to 48 kHz and excludes `process-varying-sample-rates`. The validator stays outside the release ZIP.
+GitHub Actions runs [clap-validator 0.4.1](https://github.com/free-audio/clap-validator/releases/tag/0.4.1) on the plugin extracted from each release ZIP. The script sets the host rate to 48 kHz and excludes `process-varying-sample-rates`.
 
-| Version | Sample rate | Passed | Failed | Warnings | Skipped |
-|---|---:|---:|---:|---:|---:|
-| v0.2.1 | 48 kHz | 32 | 0 | 0 | 11 |
+| Platform | Passed | Failed | Warnings | Skipped |
+|---|---:|---:|---:|---:|
+| Windows x64 | 32 | 0 | 0 | 11 |
+| macOS Apple Silicon | 33 | 0 | 0 | 10 |
 
-The validator skipped one Unix-only check and ten checks for unsupported features. This run used no model, so it did not assess polyphonic tracking accuracy or latency.
+These [CI results](https://github.com/ryoooo/gt2midi/actions/runs/52872235126) cover plugin validation without model weights. They do not measure tracking accuracy or latency in a DAW.
 
 ## License
 
-[MIT](LICENSE) © 2026 ryoooo. Third-party components retain their respective licenses. See `THIRD-PARTY-NOTICES.txt` and the `licenses` folder in the Windows release.
+[MIT](LICENSE) © 2026 ryoooo. Third-party components retain their respective licenses. See `THIRD-PARTY-NOTICES.txt` and the `licenses` folder in each release ZIP.
