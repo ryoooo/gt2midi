@@ -56,8 +56,16 @@ jobs:
         with:
           python-version: '3.13'
       - run: rustup target add aarch64-apple-darwin
-      - run: cargo test --release --locked
-      - run: cargo test --release --locked --no-default-features
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('scripts/validate_clap.py') }}
+          workspaces: . -> target/aarch64-apple-darwin
+          cache-directories: |
+            target/release
+            target/clap-validator/target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --release --locked --target aarch64-apple-darwin
+      - run: cargo test --release --locked --target aarch64-apple-darwin --no-default-features
       - run: python3 scripts/test_package.py
       - run: python3 scripts/package_macos.py
       - name: Validate packaged CLAP at 48 kHz
