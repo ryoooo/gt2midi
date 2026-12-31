@@ -48,18 +48,22 @@ fn surface(ui: &Ui, rect: Rect, radius: u8, map: egui::TextureHandle) {
     );
 }
 
-// A slightly warm cast on the aged enamel. The display stays neutral.
-fn enamel(size: [usize; 2], bytes: &[u8]) -> egui::ColorImage {
+// Cool black aluminium, fading to neutral silver on the exposed edges.
+fn aluminium(size: [usize; 2], bytes: &[u8]) -> egui::ColorImage {
     let pixels = bytes
         .iter()
-        .map(|&v| Color32::from_rgb(v, v.saturating_sub(v / 24), v.saturating_sub(v / 9)))
+        .map(|&v| {
+            let v = v.saturating_sub(14);
+            let tint = v.min(255 - v) / 12;
+            Color32::from_rgb(v - tint, v, v + tint)
+        })
         .collect();
     egui::ColorImage::new(size, pixels)
 }
 
 pub(super) fn chassis(ui: &Ui, rect: Rect) {
     const PANEL_MAP: &[u8; 822 * 572] = include_bytes!("../../assets/chassis.l8");
-    let map = cached(ui, "rack/chassis", || enamel([822, 572], PANEL_MAP));
+    let map = cached(ui, "rack/chassis", || aluminium([822, 572], PANEL_MAP));
     surface(ui, rect, 7, map);
 }
 
@@ -118,7 +122,7 @@ pub(super) fn key(ui: &Ui, rect: Rect, hover: bool, label: &str) {
         _ => ("rack/mono", 0),
     };
     let map = cached(ui, name, || {
-        enamel([160, 32], &KEYS.as_chunks::<{ 160 * 32 }>().0[index])
+        aluminium([160, 32], &KEYS.as_chunks::<{ 160 * 32 }>().0[index])
     });
     let face = rect.shrink(2.).translate(vec2(0., -1.));
     p.rect_filled(face, 4., if hover { TEXT } else { gray(55.) });

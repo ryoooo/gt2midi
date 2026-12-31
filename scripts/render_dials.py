@@ -110,15 +110,15 @@ def wear(rng, x, y, edge, grain, button):
     return bare
 
 
-def enamel(width, height, button, variant):
+def aluminium(width, height, button, variant):
     """Build a deterministic paint mask in object space, before lighting."""
     rng = np.random.default_rng(width + variant)
     y, x = np.mgrid[:height, :width]
     edge = np.minimum.reduce([x, y, width - 1 - x, height - 1 - y])
     grain = rng.normal(size=x.shape)
     bare = wear(rng, x, y, edge, grain, button)
-    base = 0.054 if button else 0.032
-    paint = base * (1 + 0.13 * grain + 0.08 * rng.normal(size=(height, 1)))
+    base = 0.069 if button else 0.044
+    paint = base * (1 + 0.065 * grain + 0.024 * rng.normal(size=(height, 1)))
     if button:
         # Polished area left by a fingertip.
         paint += 0.04 * np.exp(
@@ -153,13 +153,19 @@ def enamel(width, height, button, variant):
                         bare[row, px + j],
                         rng.uniform(0.03, 0.27) * sin(j * tau / 2 / length),
                     )
-    intensity = np.clip(paint + bare * 0.34, 0, 1)
+    intensity = np.clip(paint + bare * 0.52, 0, 1)
     rgba = np.stack([intensity] * 3 + [np.ones_like(x)], axis=-1)
-    img = bpy.data.images.new("Enamel", width, height, float_buffer=True)
+    img = bpy.data.images.new("Black aluminium", width, height, float_buffer=True)
     img.pixels.foreach_set(rgba.astype(np.float32).ravel())
-    mat = metal("Enamel", base, 0.54)
+    mat = metal("Black aluminium", base, 0.33 if button else 0.44)
     nodes = mat.node_tree.nodes
     links = mat.node_tree.links
+    shader = nodes["Principled BSDF"]
+    shader.inputs["Metallic"].default_value = 1.0
+    shader.inputs["Anisotropic"].default_value = 0.48 if button else 0.68
+    tangent = nodes.new("ShaderNodeTangent")
+    tangent.direction_type = "UV_MAP"
+    links.new(tangent.outputs[0], shader.inputs["Tangent"])
     tex = nodes.new("ShaderNodeTexImage")
     tex.image = img
     tex.extension = "EXTEND"
@@ -190,7 +196,7 @@ def panel(scene, button, variant=0):
     bevel = plate.modifiers.new("Rolled edge", "BEVEL")
     bevel.width = unit * (2 if button else 3)
     bevel.segments = 5
-    plate.data.materials.append(enamel(w, h, button, variant))
+    plate.data.materials.append(aluminium(w, h, button, variant))
     if not button:
         screw = metal("Steel", 0.26, 0.37)
         for i, (x, y) in enumerate([(17, 26), (805, 26), (17, 547), (805, 547)]):
@@ -281,6 +287,7 @@ def render():
                 face.material_index = int(tooth in worn and rng.random() < 0.84)
             variants.append(save(scene, name, SIZE, SIZE, True))
         (ROOT / "assets" / f"{name}.la8").write_bytes(b"".join(variants))
+    softbox((-1.3, 0.85, 5), 65, 0.55, 3.5)
     (ROOT / "assets" / "chassis.l8").write_bytes(panel(scene, False))
     keys = [panel(scene, True, i) for i in range(7)]
     (ROOT / "assets" / "key.l8").write_bytes(b"".join(keys))
