@@ -34,24 +34,22 @@ fn glyph(c: char) -> [u8; 7] {
 
 impl View<'_> {
     fn dots(&self, x: f32, y: f32, s: &str, pitch: f32) {
+        let scale = if pitch >= 8. { 2 } else { 1 };
+        let step = pitch / scale as f32;
         for (i, c) in s.chars().enumerate() {
-            for (row, bits) in glyph(c).into_iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (16 >> col) != 0 {
-                        let divisions = if pitch >= 8. { 2 } else { 1 };
-                        let step = pitch / divisions as f32;
-                        for dy in 0..divisions {
-                            for dx in 0..divisions {
-                                let rect = self.rect(
-                                    x + dx as f32 * step + (i * 6 + col) as f32 * pitch,
-                                    y + dy as f32 * step + row as f32 * pitch,
-                                    step - 1.,
-                                    step - 1.,
-                                );
-                                self.ui.painter().rect_filled(rect, 0., TEXT);
-                            }
-                        }
+            let rows = glyph(c);
+            for row in 0..7 * scale {
+                for col in 0..5 * scale {
+                    if rows[row / scale] & (16 >> (col / scale)) == 0 {
+                        continue;
                     }
+                    let rect = self.rect(
+                        x + (i * 6 * scale + col) as f32 * step,
+                        y + row as f32 * step,
+                        step - 1.,
+                        step - 1.,
+                    );
+                    self.ui.painter().rect_filled(rect, 0., TEXT);
                 }
             }
         }

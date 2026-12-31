@@ -68,7 +68,9 @@ To hear only the software instrument, turn on **MIX MINUS** and leave **Pass DI*
 
 ## Plugin editor
 
-Watch **Input**, **Velocity** and **MIDI Out** while you play. Input shows the level of the first audio channel. Velocity and MIDI Out show the current MIDI output. Drag a knob or numeric field up or right to increase its value. Hold Shift for fine adjustment or double-click to reset. Enable **Fixed Velocity** to replace Gain with the fixed value. Tuning, Pass DI and Fixed A4 test are always visible.
+Watch **Input**, **Velocity** and **MIDI Out** while you play. Input shows the level of the first audio channel. While any notes are held, Velocity shows the most recent Note On velocity. MIDI Out shows the note name and number for a single note, or up to six note names for a chord.
+
+Drag a knob or numeric field up or right to increase its value. Hold Shift for fine adjustment or double-click to reset. Enable **Fixed Velocity** to replace Gain with the fixed value. Tuning, Pass DI and Fixed A4 test are always visible.
 
 ## Adjust tracking
 

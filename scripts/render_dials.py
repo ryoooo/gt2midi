@@ -288,7 +288,10 @@ def render():
             variants.append(save(scene, name, SIZE, SIZE, True))
         (ROOT / "assets" / f"{name}.la8").write_bytes(b"".join(variants))
     softbox((-1.3, 0.85, 5), 65, 0.55, 3.5)
-    (ROOT / "assets" / "chassis.l8").write_bytes(panel(scene, False))
+    # Horizontal deltas prevent runs of raw intensities from resembling local paths.
+    plate = np.frombuffer(panel(scene, False), dtype=np.uint8).reshape(572, 822)
+    delta = np.diff(plate, axis=1, prepend=np.uint8(0))
+    (ROOT / "assets" / "chassis.l8").write_bytes(delta.tobytes())
     keys = [panel(scene, True, i) for i in range(7)]
     (ROOT / "assets" / "key.l8").write_bytes(b"".join(keys))
 

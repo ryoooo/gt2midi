@@ -1,31 +1,6 @@
 // Static material maps belong to the editor context, never the audio thread.
 use super::*;
 
-fn gray(value: f32) -> Color32 {
-    Color32::from_gray(value as u8)
-}
-
-fn texture(
-    ui: &Ui,
-    name: &'static str,
-    size: [usize; 2],
-    sample: impl Fn(f32, f32) -> Color32,
-) -> egui::TextureHandle {
-    cached(ui, name, || {
-        let [w, h] = size;
-        let mut pixels = Vec::with_capacity(w * h);
-        for y in 0..h {
-            for x in 0..w {
-                pixels.push(sample(
-                    (x as f32 + 0.5) / w as f32,
-                    (y as f32 + 0.5) / h as f32,
-                ));
-            }
-        }
-        egui::ColorImage::new(size, pixels)
-    })
-}
-
 fn cached(
     ui: &Ui,
     name: &'static str,
@@ -63,7 +38,15 @@ fn aluminium(size: [usize; 2], bytes: &[u8]) -> egui::ColorImage {
 
 pub(super) fn chassis(ui: &Ui, rect: Rect) {
     const PANEL_MAP: &[u8; 822 * 572] = include_bytes!("../../assets/chassis.l8");
-    let map = cached(ui, "rack/chassis", || aluminium([822, 572], PANEL_MAP));
+    let map = cached(ui, "rack/chassis", || {
+        let mut pixels = PANEL_MAP.to_vec();
+        for row in pixels.chunks_mut(822) {
+            for i in 1..row.len() {
+                row[i] = row[i].wrapping_add(row[i - 1]);
+            }
+        }
+        aluminium([822, 572], &pixels)
+    });
     surface(ui, rect, 7, map);
 }
 
@@ -125,15 +108,21 @@ pub(super) fn key(ui: &Ui, rect: Rect, hover: bool, label: &str) {
         aluminium([160, 32], &KEYS.as_chunks::<{ 160 * 32 }>().0[index])
     });
     let face = rect.shrink(2.).translate(vec2(0., -1.));
-    p.rect_filled(face, 4., if hover { TEXT } else { gray(55.) });
+    p.rect_filled(face, 4., if hover { TEXT } else { Color32::from_gray(55) });
     surface(ui, face.shrink(1.), 3, map);
 }
 
 pub(super) fn glass(ui: &Ui, rect: Rect) {
-    let map = texture(ui, "rack/glass", [396, 86], |u, v| {
-        let reflection = (1. - u * 5. - v).max(0.);
-        let value = 5. + reflection * reflection * 52. + (1. - v) * 4.;
-        Color32::from_rgb(value as u8, (value + 1.) as u8, (value + 3.) as u8)
+    let map = cached(ui, "rack/glass", || {
+        let mut image = egui::ColorImage::filled([396, 86], Color32::BLACK);
+        for (i, pixel) in image.pixels.iter_mut().enumerate() {
+            let u = ((i % 396) as f32 + 0.5) / 396.;
+            let v = ((i / 396) as f32 + 0.5) / 86.;
+            let reflection = (1. - u * 5. - v).max(0.);
+            let value = (5. + reflection * reflection * 52. + (1. - v) * 4.) as u8;
+            *pixel = Color32::from_rgb(value, value + 1, value + 3);
+        }
+        image
     });
     surface(ui, rect, 9, map);
 }
