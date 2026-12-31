@@ -76,6 +76,7 @@ def main():
         files["POLYPHONIC.md"] = Path("POLYPHONIC.md").read_bytes()
         files["LICENSE"] = Path("LICENSE").read_bytes()
         files["README.md"] = Path("README.md").read_bytes()
+        files["assets/editor.png"] = Path("assets/editor.png").read_bytes()
         files["THIRD-PARTY-NOTICES.txt"] = notices(metadata, "macOS Apple Silicon")
         data = archive(files, executables=(BINARY.as_posix(), RUNTIME.as_posix()), verified_files=vendor)
         path = root / "release.zip"
