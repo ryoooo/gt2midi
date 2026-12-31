@@ -53,6 +53,9 @@ def main():
         binary.parent.mkdir(parents=True)
         shutil.copyfile(target / TARGET / "release/libgt2midi.dylib", binary)
         binary.chmod(0o755)
+        # Drop Mach-O object paths and give the dylib a build-independent install name.
+        run("strip", "-x", binary)
+        run("install_name_tool", "-id", "@rpath/gt2midi", binary)
         (root / BUNDLE / "Contents/Info.plist").write_bytes(plistlib.dumps({
             "CFBundleExecutable": "gt2midi",
             "CFBundleIdentifier": "local.gt2midi.fx",

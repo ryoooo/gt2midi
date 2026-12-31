@@ -61,8 +61,8 @@ def check(name, data):
     for encoding in ("utf-16le", "utf-16be"):
         texts.extend(data[i:].decode(encoding, errors="ignore") for i in (0, 1))
     for text in texts:
-        if PRIVATE_PATH.search(text.replace("\\", "/")):
-            raise ValueError(f"{name}: local path detected")
+        if match := PRIVATE_PATH.search(text.replace("\\", "/")):
+            raise ValueError(f"{name}: local path detected (prefix {match[0]!r}, offset {match.start()})")
         if EMAIL.search(text):
             raise ValueError(f"{name}: email address detected")
 
