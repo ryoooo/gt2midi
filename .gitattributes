@@ -1,1 +1,4 @@
 /.githooks/* text eol=lf
+
+/assets/*.l8 binary
+/assets/*.la8 binary
