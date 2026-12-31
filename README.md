@@ -18,13 +18,13 @@ Thanks to Maxim Mashkov for [gdi2m](https://github.com/maximmashkov1/gdi2m/tree/
 
 Tested in **REAPER 7** on **Windows 11 x64**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
 
-![gt2midi 0.2.0 editor in REAPER showing Import Model and Polyphonic](assets/editor.png)
+![gt2midi in REAPER displaying E2 and MIDI note 040](assets/editor.png)
 
 In mono mode, play one note at a time. Experimental pitch bend follows single notes. MPE is not supported. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
 
 ## Installation
 
-Each platform ships one plugin. It starts in single-note mode. Enable **Polyphonic** in the same plugin for experimental chord tracking.
+Each platform ships one plugin. It starts in single-note mode. Select **Poly** in the same plugin for experimental chord tracking.
 
 ### Windows x64
 
@@ -34,7 +34,7 @@ Each platform ships one plugin. It starts in single-note mode. Enable **Polyphon
 
 ### Optional polyphonic tracking (Windows, experimental)
 
-To detect up to six distinct pitches at once, place the included `onnxruntime.dll` next to `gt2midi.clap`. Choose **Import Model** and select the author's `gdi2m_torch.pt` or compatible weights retrained with the same architecture. Set **A4** to 440 Hz, turn off **Fixed A4 test** and enable **Polyphonic**.
+To detect up to six distinct pitches at once, place the included `onnxruntime.dll` next to `gt2midi.clap`. Choose **Import Model** and select the author's `gdi2m_torch.pt` or compatible weights retrained with the same architecture. Set **A4** to 440 Hz, turn off **Fixed A4 test** and select **Poly**.
 
 Weights are supplied separately. No Python installation is required. See [supported weights and import instructions](POLYPHONIC.md).
 
@@ -68,7 +68,9 @@ To hear only the software instrument, turn on **MIX MINUS** and leave **Pass DI*
 
 ## Plugin editor
 
-Watch **Input**, **Velocity** and **Note** while you play. Input shows the level of the first audio channel. Velocity and Note show the current MIDI output. Drag a slider to adjust it or double-click the track to reset it. Enable **Fixed Velocity** to replace Gain with the fixed value. Tuning, Pass DI and Fixed A4 test are always visible.
+Watch **Input**, **Velocity** and **MIDI Out** while you play. Input shows the level of the first audio channel. While any notes are held, Velocity shows the most recent Note On velocity. MIDI Out shows the note name and number for a single note, or up to six note names for a chord.
+
+Drag a knob or numeric field up or right to increase its value. Hold Shift for fine adjustment or double-click to reset. Enable **Fixed Velocity** to replace Gain with the fixed value. Tuning, Pass DI and Fixed A4 test are always visible.
 
 ## Adjust tracking
 
