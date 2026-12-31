@@ -67,8 +67,8 @@ def check(name, data):
             raise ValueError(f"{name}: email address detected")
 
 
-def notices(metadata):
-    sections = ["Third-party software notices for gt2midi (Windows x64)"]
+def notices(metadata, platform="Windows x64"):
+    sections = [f"Third-party software notices for gt2midi ({platform})"]
     egui = {"egui", "ecolor", "egui_glow", "emath", "epaint", "epaint_default_fonts"}
     for pkg in metadata["packages"]:
         name, version = pkg["name"], pkg["version"]
@@ -84,6 +84,9 @@ def notices(metadata):
                 files.extend(sorted((folder / "fonts").glob("*.txt")))
         elif name in ("accesskit", "profiling", "clipboard-win"):
             files = [Path(f"scripts/licenses/{name}.txt")]
+        elif name.startswith("objc2") or name in ("objc-sys", "block2", "dispatch", "dispatch2"):
+            # These crates omit the MIT text. dispatch shares Steven Sheldon's attribution.
+            files = [Path("scripts/licenses/objc2.txt")]
         elif name == "dpi":
             files = [folder / "LICENSE", folder / "LICENSE-LIBM-MIT"]
         elif name == "open":
@@ -117,29 +120,41 @@ def notices(metadata):
     return "\n\n".join(sections).encode()
 
 
-def archive(files):
+def archive(files, *, executables=(), verified_files=None):
     for name, data in files.items():
-        check(name, data)
+        if verified_files and name in verified_files:
+            if data != verified_files[name]:
+                raise ValueError(f"{name}: unexpected vendor file")
+        else:
+            check(name, data)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as output:
         for name, data in files.items():
             # Fixed metadata excludes workstation paths and local timestamps.
-            output.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)
+            info = zipfile.ZipInfo(name)
+            if executables:
+                info.create_system = 3
+                info.external_attr = (0o100755 if name in executables else 0o100644) << 16
+            output.writestr(info, data, zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(buffer) as result:
         if result.namelist() != list(files) or any(result.read(n) != files[n] for n in files):
             raise ValueError("Archive verification failed")
     return buffer.getvalue()
 
 
-def main():
-    subprocess.run(["cargo", "build", "--locked", "--release", "--features", "polyphonic", "--target", TARGET], check=True)
+def build(triple):
+    subprocess.run(["cargo", "build", "--locked", "--release", "--lib", "--features", "polyphonic", "--target", triple], check=True)
     metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET, "--features", "polyphonic",
+        "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", triple, "--features", "polyphonic",
     ]))
     if not {"ort", "ort-sys"}.issubset({p["name"] for p in metadata["packages"]}):
         raise ValueError("Missing polyphonic dependencies")
     version = next(p["version"] for p in metadata["packages"] if p["id"] == metadata["resolve"]["root"])
-    target = Path(metadata["target_directory"])
+    return Path(metadata["target_directory"]), version, metadata
+
+
+def main():
+    target, version, metadata = build(TARGET)
     files = {
         "gt2midi.clap": (target / TARGET / "release/gt2midi.dll").read_bytes(),
         **runtime_files(target),
@@ -151,6 +166,10 @@ def main():
     }
     data = archive(files)
     dest = target / "dist" / f"gt2midi-v{version}-windows-x64.zip"
+    write_release(dest, data)
+
+
+def write_release(dest, data):
     dest.parent.mkdir(exist_ok=True)
     temp = dest.with_suffix(".zip.tmp")
     temp.write_bytes(data)

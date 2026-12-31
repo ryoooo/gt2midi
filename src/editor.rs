@@ -70,25 +70,47 @@ impl Meters {
 
 // A native modal picker pumps Windows messages. Running it inside an egui
 // frame can re-enter the plugin's window callback while the frame is borrowed.
-#[cfg(all(feature = "polyphonic", windows))]
+#[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
 #[derive(Default)]
 struct ImportJob {
     handle: Option<std::thread::JoinHandle<Option<Result<(), String>>>>,
     status: Option<&'static str>,
 }
 
-#[cfg(all(feature = "polyphonic", windows))]
+#[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
 impl Drop for ImportJob {
     fn drop(&mut self) {
-        // Never detach a thread executing plugin code across DLL unload.
+        // Never detach a thread executing plugin code across plugin unload.
         if let Some(job) = self.handle.take() {
             let _ = job.join();
         }
     }
 }
 
-#[cfg(all(feature = "polyphonic", windows))]
+#[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
 fn pick_and_import() -> Option<Result<(), String>> {
+    #[cfg(target_os = "macos")]
+    let path = {
+        // Keep the modal panel outside the host's AppKit event loop.
+        let output = match std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                r#"POSIX path of (choose file with prompt "Select gdi2m .pt weights")"#,
+            ])
+            .output()
+        {
+            Ok(output) => output,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return (!error.contains("(-128)")).then(|| Err(error.into_owned()));
+        }
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    };
+    #[cfg(windows)]
     let path = rfd::FileDialog::new()
         .add_filter("gdi2m weights", &["pt"])
         .pick_file()?;
@@ -105,7 +127,7 @@ pub(crate) struct App {
     context: Option<GuiContext>,
     drag: Option<ParamPtr>,
     level: f32,
-    #[cfg(all(feature = "polyphonic", windows))]
+    #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
     import: ImportJob,
 }
 
@@ -119,7 +141,7 @@ pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<Egu
             meters,
             context: None,
             drag: None,
-            #[cfg(all(feature = "polyphonic", windows))]
+            #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
             import: ImportJob::default(),
             level: 0.,
         },
@@ -459,7 +481,7 @@ impl NiceEguiApp for App {
                 n => view.label(185., 25., &format!("Resets: {}", n - 1), 13., GOLD),
             }
         }
-        #[cfg(all(feature = "polyphonic", windows))]
+        #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
         {
             let rect = view.rect(365., 12., 108., 26.);
             let response = ui.interact(rect, ui.scope_id().with("checkpoint"), Sense::click());
@@ -650,7 +672,7 @@ mod tests {
             meters: Arc::default(),
             context: None,
             drag: None,
-            #[cfg(all(feature = "polyphonic", windows))]
+            #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
             import: ImportJob::default(),
             level: 0.9,
         };

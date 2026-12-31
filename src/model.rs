@@ -33,10 +33,15 @@ fn read_checkpoint(path: &Path) -> Result<Vec<u8>> {
     Ok(data)
 }
 pub(crate) fn installed() -> Result<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir()
+        .ok_or("missing home directory")?
+        .join("Library/Application Support");
+    #[cfg(not(target_os = "macos"))]
     let base = std::env::var_os("LOCALAPPDATA").ok_or("missing LOCALAPPDATA")?;
     Ok(Path::new(&base).join("gt2midi/model.pt"))
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn import(path: &Path, dest: &Path) -> Result<()> {
     let data = read_checkpoint(path)?;
     init_runtime()?;
@@ -91,15 +96,39 @@ fn bundled_runtime() -> Option<std::path::PathBuf> {
     dll.is_file().then_some(dll)
 }
 
+#[cfg(target_os = "macos")]
+fn bundled_runtime() -> Option<std::path::PathBuf> {
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt};
+    let mut info = std::mem::MaybeUninit::uninit();
+    // SAFETY: the function belongs to the loaded plugin. dladdr initializes info
+    // on success and its image name remains valid while this code is running.
+    let name = unsafe {
+        if libc::dladdr(bundled_runtime as *const _, info.as_mut_ptr()) == 0 {
+            return None;
+        }
+        let ptr = info.assume_init().dli_fname;
+        if ptr.is_null() {
+            return None;
+        }
+        CStr::from_ptr(ptr)
+    };
+    let image = Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+    let path = image
+        .parent()?
+        .parent()?
+        .join("Frameworks/libonnxruntime.dylib");
+    path.is_file().then_some(path)
+}
+
 pub(crate) fn init_runtime() -> Result<()> {
     let dll = std::env::var_os("ORT_DYLIB_PATH").map(std::path::PathBuf::from);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let dll = bundled_runtime().or(dll);
-    let dll = dll.ok_or("missing onnxruntime.dll next to gt2midi.clap")?;
+    let dll = dll.ok_or("missing ONNX Runtime library")?;
     if !dll.is_absolute() || !dll.is_file() {
         return Err("invalid ONNX Runtime path".into());
     }
-    ort::init_from(dll.to_str().ok_or("invalid DLL path")?).commit()?;
+    ort::init_from(dll.to_str().ok_or("invalid ONNX Runtime path")?).commit()?;
     Ok(())
 }
 

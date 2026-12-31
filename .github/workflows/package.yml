@@ -1,4 +1,4 @@
-name: Verify Windows release
+name: Verify releases
 
 on:
   pull_request:
@@ -44,4 +44,24 @@ jobs:
           path: |
             target/dist/*.zip
             target/dist/*.zip.sha256
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin
+      - run: cargo test --release --locked
+      - run: cargo test --release --locked --features polyphonic
+      - run: python3 scripts/test_package.py
+      - run: python3 scripts/package_macos.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        with:
+          name: gt2midi-macos-arm64
+          path: |
+            target/dist/*-macos-arm64.zip
+            target/dist/*-macos-arm64.zip.sha256
           if-no-files-found: error

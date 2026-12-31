@@ -836,6 +836,7 @@ dependencies = [
  "crossbeam-queue",
  "egui",
  "hound",
+ "libc",
  "nice-plug",
  "nice-plug-egui",
  "ort",

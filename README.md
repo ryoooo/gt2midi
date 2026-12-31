@@ -1,12 +1,12 @@
 # gt2midi
 
-[![Verify Windows release](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml)
+[![Verify releases](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml)
 
 **gt2midi is a real-time guitar-to-MIDI CLAP plugin written in Rust, with deep learning for polyphonic pitch detection.**
 
 Play software instruments with a standard electric guitar. All you need is a clean mono signal from your audio interface. No special pickup or virtual MIDI driver is required.
 
-**Rust · CLAP · Windows x64 · 48 kHz · CPU inference**
+**Rust · CLAP · Windows x64 · macOS Apple Silicon (experimental) · 48 kHz · CPU inference**
 
 - **Polyphonic tracking (experimental)** — A CNN-GRU neural network detects up to six distinct pitches at once. [Model weights are supplied separately](POLYPHONIC.md#import-weights).
 - **Single-note tracking** — Lightweight DSP detects one note at a time by default, without a model.
@@ -23,17 +23,23 @@ In mono mode, play one note at a time. Pitch bends and MPE are not supported. Ro
 
 ## Installation
 
-Prebuilt binaries are available for Windows x64. Other platforms are untested.
+### Windows x64
 
 1. Open [Releases](https://github.com/ryoooo/gt2midi/releases) and extract the Windows x64 ZIP.
 2. Place `gt2midi.clap` in a folder your DAW scans for CLAP plugins, then rescan. This is the only file needed for single-note tracking.
 3. Set your audio device to **48 kHz**. Start with a 128-sample ASIO buffer. Try 64 if playback stays clean.
 
-### Optional polyphonic tracking (experimental)
+### Optional polyphonic tracking (Windows, experimental)
 
 To detect up to six distinct pitches at once, place the included `onnxruntime.dll` next to `gt2midi.clap`. Choose **Import Model** and select the author's `gdi2m_torch.pt` or compatible weights retrained with the same architecture. Set **A4** to 440 Hz, turn off **Fixed A4 test** and enable **Polyphonic**.
 
 Weights are supplied separately. No Python installation is required. See [supported weights and import instructions](POLYPHONIC.md).
+
+### Apple Silicon (experimental, macOS 14 or later)
+
+Run REAPER natively on Apple Silicon. Extract the `macos-arm64` ZIP and copy the entire `gt2midi.clap` bundle to `~/Library/Audio/Plug-Ins/CLAP/`. Rescan plugins in REAPER and set the audio device to **48 kHz**. The bundle is ad-hoc signed and not notarized, so macOS may block loading it. ONNX Runtime 1.32.0 is inside the bundle. For polyphonic tracking, follow the [model import steps](POLYPHONIC.md#import-weights).
+
+**We haven't tested this build in REAPER on a Mac yet.** Please [share feedback in issue #13](https://github.com/ryoooo/gt2midi/issues/13) with your Mac chip, macOS and REAPER versions, and whether plugin scanning, single-note tracking, model import and chord detection worked. If something failed, please include the error message.
 
 ## Example setup in REAPER 7
 
@@ -108,6 +114,17 @@ Run `cargo run --locked --release --example bench` for synthetic tests. Append `
 
 For local secret scanning, install [prek](https://github.com/j178/prek) and [Gitleaks](https://github.com/gitleaks/gitleaks) on your PATH. Run `git config --local core.hooksPath .githooks` once after cloning. The hook runs `prek run gitleaks` on staged changes before each commit. To check the full history, run `gitleaks git --redact`.
 
+## Package a macOS release
+
+On an Apple Silicon Mac with Xcode Command Line Tools, rustup and Python 3, run:
+
+```sh
+rustup target add aarch64-apple-darwin
+python3 scripts/package_macos.py
+```
+
+The script downloads the SHA-256-pinned arm64 ONNX Runtime archive from Microsoft, checks both binaries for arm64, verifies the signature and loads the native CLAP entry from the extracted bundle before writing the ZIP and SHA-256 checksum to `target/dist`.
+
 ## Package a Windows release
 
 The project pins Rust 1.101.0 and enables Cargo's path trimming for release builds. Run the following from the repository root on Windows with Python 3.11 or later.
@@ -120,7 +137,7 @@ python scripts/validate_clap.py
 
 The release script enables `polyphonic`, downloads the pinned Windows CPU wheel from PyPI and verifies its SHA-256. It bundles the runtime DLL and notices, checks project files for local paths and email addresses, and writes a ZIP and SHA-256 checksum to `target/dist`. Only distribute the ZIP produced by a successful run. The checks cover common patterns and cannot detect every kind of personal information.
 
-The **Verify Windows release** workflow runs on pull requests, pushes to `main`, version tags and manual runs. Only tag and manual runs upload the verified files for review. Publishing a GitHub Release remains a separate step.
+The **Verify releases** workflow runs on pull requests, pushes to `main`, version tags and manual runs. Only tag and manual runs upload the verified files for review. Publishing a GitHub Release remains a separate step.
 
 ## Validation
 
