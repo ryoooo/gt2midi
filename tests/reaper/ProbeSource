@@ -1,7 +1,11 @@
 desc:ProbeSource
+slider1:0<0,1,1{Fixed,Bend}>Test
 @block
 position=floor(play_position*srate+0.5);
 @sample
 phase=position%srate;
-spl0=spl1=(play_state==1 && position>=0 && phase>=4800 && phase<28800) ? sin(phase*2*$pi*440/srate)*0.15 : 0;
+t=max(0,min(1,(phase-9600)/9600));
+phase==4800 ? angle=0;
+angle+=2*$pi*440*2^((position<48000 ? 1 : -1)*t/6)/srate;
+spl0=spl1=(play_state==1 && position>=0 && phase>=4800 && phase<28800) ? sin(slider1 ? angle : phase*2*$pi*440/srate)*0.15 : 0;
 position+=1;

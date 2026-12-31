@@ -6,7 +6,7 @@ const RATE: f32 = (SAMPLE_RATE / DECIMATION) as f32;
 const WINDOW: usize = 64;
 pub(crate) const WINDOW_SAMPLES: usize = WINDOW * DECIMATION;
 // MIDI 36 at A4=420 Hz needs ~203 lag samples including the search margin.
-const HISTORY: usize = 288;
+const HISTORY: usize = 512;
 
 pub(crate) struct Pitch {
     samples: [f32; HISTORY * 2],
@@ -46,8 +46,35 @@ impl Pitch {
         self.len = (self.len + 1).min(HISTORY);
     }
 
-    pub fn estimate(&self, s: Settings, held: Option<u8>) -> Option<u8> {
-        let period = RATE / (s.a4 * 2f32.powf((s.min as f32 - 69.) / 12.));
+    // A surviving overtone also repeats at the previous fundamental period.
+    // Only use this ambiguity check in a falling envelope without a new attack.
+    pub fn supports_held_period(&self, key: u8, a4: f32) -> bool {
+        let lag = (RATE / (a4 * 2f32.powf((key as f32 - 69.) / 12.))).round() as usize;
+        if lag + WINDOW > self.len {
+            return false;
+        }
+        let end = self.cursor + HISTORY;
+        let current = &self.samples[end - WINDOW..end];
+        let previous = &self.samples[end - WINDOW - lag..end - lag];
+        let mut dot = 0.;
+        let mut energy = 0.;
+        for (&x, &y) in current.iter().zip(previous) {
+            dot += x * y;
+            energy += x * x + y * y;
+        }
+        2. * dot > 0.9 * (energy + 1e-12)
+    }
+
+    pub fn estimate(&self, s: Settings, held: Option<u8>) -> Option<(u8, f32)> {
+        let period = RATE
+            / (s.a4
+                * 2f32.powf(
+                    (s.min
+                        .saturating_sub(if held.is_some() { s.bend_range } else { 0 })
+                        as f32
+                        - 69.)
+                        / 12.,
+                ));
         let end = self
             .len
             .saturating_sub(WINDOW)
@@ -76,10 +103,15 @@ impl Pitch {
                 if let Some(note) = held
                     && (pitch - note as f32).abs() < 0.6
                 {
-                    return Some(note);
+                    return Some((note, pitch));
                 }
                 let note = pitch.round() as u8;
-                return (s.min..=s.max).contains(&note).then_some(note);
+                return ((s.min..=s.max).contains(&note)
+                    || (s.bend_range > 0
+                        && held.is_some_and(|k| {
+                            (pitch - k as f32).abs() <= s.bend_range as f32 + 0.05
+                        })))
+                .then_some((note, pitch));
             }
             (a, b) = (b, c);
         }

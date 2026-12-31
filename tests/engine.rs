@@ -418,6 +418,7 @@ fn check_chord(block_size: usize) {
                     notes.push(note);
                     assert!(held.insert(id, note).is_none());
                 }
+                Event::PitchBend { .. } => panic!("unexpected mono bend"),
                 Off { id, note } => assert_eq!(held.remove(&id), Some(note)),
             }
             true
@@ -429,4 +430,393 @@ fn check_chord(block_size: usize) {
     }
     assert!(held.is_empty());
     assert_eq!(notes, [51, 58, 61, 67]);
+}
+
+fn phrase(offset: impl Fn(f64) -> f64) -> Vec<f32> {
+    let mut phase = 0.;
+    (0..24000)
+        .map(|i| {
+            let t = i as f64 / 48000.;
+            phase += std::f64::consts::TAU * 440. * 2f64.powf(offset(t) / 12.) / 48000.;
+            if t < 0.45 {
+                0.2 * phase.sin() as f32
+            } else {
+                0.
+            }
+        })
+        .collect()
+}
+
+fn bent(input: &[f32], a: f32, block: usize) -> Vec<(usize, Event)> {
+    let mut e = Engine::default();
+    let mut log = vec![];
+    for (i, x) in input.chunks(block).enumerate() {
+        e.process(
+            x,
+            Settings {
+                bend_range: 2,
+                articulation: a,
+                ..Settings::default()
+            },
+            |t, v| {
+                log.push((i * block + t as usize, v));
+                true
+            },
+        );
+    }
+    log
+}
+
+#[test]
+fn bend_sweep_and_vibrato() {
+    for sign in [-1., 1.] {
+        for input in [
+            phrase(|t| sign * ((t - 0.1) * 10.).clamp(0., 2.)),
+            phrase(|t| 0.32 * (t * 6. * std::f64::consts::TAU).sin()),
+        ] {
+            let events = bent(&input, 1., 64);
+            assert_eq!(events, bent(&input, 1., 128));
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|(_, v)| matches!(v, On { .. }))
+                    .count(),
+                1
+            );
+            assert!(
+                events
+                    .iter()
+                    .any(|(_, v)| matches!(v,Event::PitchBend{value} if value.abs_diff(8192)>1000))
+            );
+            assert!(matches!(
+                events.last(),
+                Some((_, Event::PitchBend { value: 8192 }))
+            ));
+        }
+    }
+}
+#[test]
+fn articulation_controls_legato() {
+    for direction in [-1., 1.] {
+        let input = phrase(|t| if t < 0.1 { 0. } else { direction });
+        let counts = [0., 0.25, 0.5, 0.75, 1.].map(|a| {
+            bent(&input, a, 64)
+                .iter()
+                .filter(|(_, v)| matches!(v, On { .. }))
+                .count()
+        });
+        assert!(
+            counts.is_sorted() && counts[0] == 1 && counts[4] == 2,
+            "{counts:?}"
+        );
+    }
+}
+
+#[test]
+fn reset_retries_rejected_center_before_new_note() {
+    let mut e = Engine::default();
+    e.process(
+        &phrase(|_| 0.3)[..4800],
+        Settings {
+            bend_range: 2,
+            ..Settings::default()
+        },
+        |_, _| true,
+    );
+    e.reset();
+    let mut events = vec![];
+    e.process(&[0.], Settings::default(), |_, v| {
+        events.push(v);
+        matches!(v, Off { .. })
+    });
+    e.process(&tone(69, 0.2), Settings::default(), |_, v| {
+        events.push(v);
+        true
+    });
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                Off { .. },
+                Event::PitchBend { value: 8192 },
+                Event::PitchBend { value: 8192 },
+                On { .. }
+            ]
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn bend_latency_and_range() {
+    for block in [64, 128] {
+        let input = phrase(|t| ((t - 0.1) * 10.).clamp(0., 2.));
+        let events = bent(&input, 0.4, block);
+        assert_eq!(events[0], run(&input, block)[0]);
+        let mut delays = vec![];
+        for cents in 10..190 {
+            let (sample,_)=events.iter().find(|(_,v)|matches!(v,Event::PitchBend{value} if *value as i32>=8192+cents*8191/200)).unwrap();
+            delays.push(*sample as f32 / 48. - 100. - cents as f32);
+        }
+        delays.sort_by(f32::total_cmp);
+        println!("block={block} A4 ramp p95={} ms", delays[171]);
+        assert!(delays[171] <= 20.);
+        let beyond = bent(&phrase(|t| ((t - 0.1) * 12.).clamp(0., 3.)), 0., block);
+        assert!(
+            beyond
+                .iter()
+                .any(|(_, v)| matches!(v, On { note: 71 | 72, .. }))
+        );
+    }
+}
+
+#[test]
+fn fret_release_with_pitched_residue_above_gate() {
+    for block in [64, 128] {
+        for amp in [0.008, 0.012, 0.02] {
+            let mut x = phrase(|t| -((t - 0.3) * 100.).clamp(0., 1.));
+            let release = 14400;
+            for sample in &mut x[release..] {
+                *sample *= amp / 0.2;
+            }
+            x.extend(tone(69, 0.009));
+            for range in [2, 0] {
+                let mut e = Engine::default();
+                let mut notes = vec![];
+                for (i, b) in x.chunks(block).enumerate() {
+                    e.process(
+                        b,
+                        Settings {
+                            bend_range: range,
+                            ..Settings::default()
+                        },
+                        |t, v| {
+                            if !matches!(v, Event::PitchBend { .. }) {
+                                notes.push((i * block + t as usize, v));
+                            }
+                            true
+                        },
+                    );
+                }
+                assert!(
+                    matches!(notes.as_slice(),[(_,On{note:69,..}),(off,Off{..}),(on,On{note:69,..})] if (release..=release+16*48).contains(off) && (24000..25000).contains(on)),
+                    "{range} {amp} {notes:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn muting_does_not_play_a_different_pitch() {
+    for range in [0, 2] {
+        for offset in [-1., -5., 12.] {
+            for tail in [0.012, 0.04, 0.06] {
+                let mut input = phrase(|t| offset * ((t - 0.12) / 0.005).clamp(0., 1.));
+                for (i, x) in input.iter_mut().enumerate() {
+                    let t = i as f32 / 48000. - 0.12;
+                    *x *= 1. - (1. - tail / 0.2) * (t / 0.006).clamp(0., 1.);
+                    if t > 0.09 {
+                        *x = 0.;
+                    }
+                }
+                let mut engine = Engine::default();
+                input.extend(tone(67, 0.02));
+                let mut events = vec![];
+                for (i, block) in input.chunks(64).enumerate() {
+                    engine.process(
+                        block,
+                        Settings {
+                            bend_range: range,
+                            ..Settings::default()
+                        },
+                        |t, e| {
+                            match e {
+                                Event::PitchBend { value } => assert!(
+                                    value.abs_diff(8192) <= 2048,
+                                    "{range} {offset} {tail} {value}"
+                                ),
+                                _ => events.push((i * 64 + t as usize, e)),
+                            }
+                            true
+                        },
+                    );
+                }
+                assert!(
+                    matches!(events.as_slice(),[
+                    (_,On{note:69,..}),(off,Off{note:69,..}),(on,On{note:67,..})
+                ] if (5760..=6720).contains(off) && (24000..25000).contains(on)),
+                    "{range} {offset} {tail} {events:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lifting_finger_leaves_no_extra_note() {
+    for range in [0, 2] {
+        for fade in [6., 20., 40., 80.] {
+            for change in [2., 3., -1., -5.] {
+                for key in [40, 45, 50, 55, 59, 64, 69] {
+                    for phase in 0..8 {
+                        let mut p = phase as f64 * std::f64::consts::FRAC_PI_4;
+                        let mut engine = Engine::default();
+                        let mut events = vec![];
+                        let block = if phase % 2 == 0 { 64 } else { 128 };
+                        let gain = if phase < 4 { 0.2 } else { 0.08 };
+                        let mut samples = [0.; 128];
+                        for start in (0..19200).step_by(block) {
+                            for (i, x) in samples[..block].iter_mut().enumerate() {
+                                let t = (start + i) as f64 / 48. - 120.;
+                                let f = (t / fade).clamp(0., 1.);
+                                let shift = if change < 0. {
+                                    change * (t / 5.).clamp(0., 1.)
+                                } else {
+                                    0.
+                                };
+                                p += std::f64::consts::TAU
+                                    * 440.
+                                    * 2f64.powf((key as f64 + shift - 69.) / 12.)
+                                    / 48000.;
+                                let y = if change > 0. {
+                                    (1. - f) * p.sin() + 0.2 * (change * p).sin()
+                                } else {
+                                    (1. - 0.8 * f) * p.sin()
+                                };
+                                *x = if t < fade + 90. {
+                                    (gain * y) as f32
+                                } else {
+                                    0.
+                                };
+                            }
+                            let settings = Settings {
+                                bend_range: range,
+                                ..Settings::default()
+                            };
+                            engine.process(&samples[..block], settings, |t, e| {
+                                if !matches!(e,Event::PitchBend{value} if value.abs_diff(8192)<2048)
+                                {
+                                    events.push((start + t as usize, e));
+                                }
+                                true
+                            });
+                        }
+                        assert!(
+                            matches!(events.as_slice(),[(_,On{note,..}),(off,Off{..})] if *note==key && *off>=5760),
+                            "{range} {fade} {change} {key} {phase} {events:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fading_bend_and_intentional_octave_still_track() {
+    let mut input = phrase(|t| ((t - 0.1) * 10.).clamp(0., 2.));
+    for (i, x) in input.iter_mut().enumerate() {
+        *x *= (-3. * i as f32 / 48000.).exp();
+    }
+    let events = bent(&input, 0.4, 64);
+    assert!(
+        events
+            .iter()
+            .any(|(_, e)| matches!(e,Event::PitchBend{value} if *value>16000))
+    );
+    let mut x = tone(52, 0.04);
+    x.extend(tone(64, 0.2));
+    for events in [run(&x, 128), bent(&x, 0.4, 128)] {
+        assert!(
+            events
+                .iter()
+                .any(|(t, e)| *t >= 4800 && matches!(e, On { note: 64, .. }))
+        );
+    }
+}
+
+#[test]
+fn quiet_vibrato_tracks_each_cycle_until_mute() {
+    for key in [40., 64., 69.] {
+        for depth in [4., 32.] {
+            for hz in [4, 6, 8] {
+                let mut phase = 0.;
+                let mut input: Vec<_> = (0..48000)
+                    .map(|i| {
+                        let t = i as f64 / 48000.;
+                        let offset = depth * (std::f64::consts::TAU * hz as f64 * t).sin();
+                        phase += std::f64::consts::TAU
+                            * 440.
+                            * 2f64.powf((key - 69. + offset / 100.) / 12.)
+                            / 48000.;
+                        (0.2 * (-2.5 * t).exp() * phase.sin()) as f32
+                    })
+                    .collect();
+                input.extend([0.; 2400]);
+                let events = bent(&input, 0.4, 64);
+                assert_eq!(events, bent(&input, 0.4, 128));
+                let mut notes = vec![];
+                let mut cycles = vec![(0f32, 0f32); hz];
+                for (t, e) in events {
+                    if let Event::PitchBend { value } = e {
+                        if t < 48000 {
+                            let c = (value as f32 - 8192.) * 200. / 8192.;
+                            let (lo, hi) = &mut cycles[t * hz / 48000];
+                            *lo = lo.min(c);
+                            *hi = hi.max(c);
+                        }
+                    } else {
+                        notes.push((t, e));
+                    }
+                }
+                assert!(
+                    matches!(notes.as_slice(),[(_,On{..}),(off,Off{..})] if (48000..=48768).contains(off))
+                );
+                let min = depth as f32 * 0.75;
+                assert!(
+                    cycles.iter().all(|&(lo, hi)| lo <= -min && hi >= min),
+                    "{key} {depth} {hz} {cycles:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn upward_vibrato_does_not_follow_a_released_string() {
+    let mut x = phrase(|t| 0.18 * (1. - (std::f64::consts::TAU * 6. * t).cos()));
+    let release = 19200;
+    x.truncate(release);
+    x.extend(tone(81, 0.02));
+    x.extend([0.; 2400]);
+    let events = bent(&x, 0.4, 128);
+    assert!(
+        events
+            .iter()
+            .any(|(_, e)| matches!(e,Event::PitchBend{value} if *value>9400))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(t, e)| *t >= release && matches!(e, On { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(t, e)| matches!(e, Off { .. }) && (release..=release + 16 * 48).contains(t))
+    );
+}
+
+#[test]
+fn steady_pitch_stays_centered() {
+    for key in [40, 45, 50, 55, 59, 64, 69] {
+        let events = bent(&tone(key, 0.2), 0.4, 64);
+        assert!(
+            !events
+                .iter()
+                .any(|(_, e)| matches!(e, Event::PitchBend { .. })),
+            "{key} {events:?}"
+        );
+    }
 }

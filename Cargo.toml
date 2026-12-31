@@ -1,6 +1,6 @@
 [package]
 name = "gt2midi"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.101"
 description = "Real-time guitar-to-MIDI CLAP plugin written in Rust with single-note tracking and experimental polyphonic tracking for chords of up to six notes"
@@ -31,6 +31,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 rfd = { version = "0.15", default-features = false, optional = true }
 
 [features]
+default = ["polyphonic"]
 gdi2m = ["polyphonic"]
 polyphonic = ["dep:libc", "dep:windows-sys", "dep:rfd", "dep:zip", "dep:crossbeam-queue","dep:ort","dep:rustfft","dep:serde_json","dep:sha2"]
 

@@ -8,6 +8,7 @@ Play software instruments with a standard electric guitar. All you need is a cle
 
 **Rust · CLAP · Windows x64 · macOS Apple Silicon (experimental) · 48 kHz · CPU inference**
 
+- **Mono pitch bend (experimental)** — Track bends and vibrato on a single note. [Setup and limitations](#mono-pitch-bend-experimental).
 - **Polyphonic tracking (experimental)** — A CNN-GRU neural network detects up to six distinct pitches at once. [Model weights are supplied separately](POLYPHONIC.md#import-weights).
 - **Single-note tracking** — Lightweight DSP detects one note at a time by default, without a model.
 - **Offline playback** — Inference runs locally on your CPU. No GPU, Python or internet connection is required to play.
@@ -19,9 +20,11 @@ Tested in **REAPER 7** on **Windows 11 x64**. Other DAWs may work if they can lo
 
 ![gt2midi 0.2.0 editor in REAPER showing Import Model and Polyphonic](assets/editor.png)
 
-In mono mode, play one note at a time. Pitch bends and MPE are not supported. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
+In mono mode, play one note at a time. Experimental pitch bend follows single notes. MPE is not supported. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
 
 ## Installation
+
+Each platform ships one plugin. It starts in single-note mode. Enable **Polyphonic** in the same plugin for experimental chord tracking.
 
 ### Windows x64
 
@@ -91,11 +94,18 @@ With **Fixed Velocity** off, the plugin applies the curve, gain and limits in th
 | Min Velocity | 1 | 1–127 | Set the quietest attack. |
 | Max Velocity | 127 | 1–127 | Cap the attack. If the limits cross, the maximum takes priority. |
 
+### Mono pitch bend (experimental)
+
+Tracking can be uneven, especially during subtle vibrato or as a note fades. If the pitch wobbles or notes retrigger unexpectedly, turn off **Pitch Bend** to return to regular single-note tracking.
+
+Turn on **Pitch Bend** (off by default) and match **Bend Range** to your instrument (±1–12 semitones, default ±2). The plugin sends 14-bit bends on channel 1 and leaves the instrument's range unchanged. Use a dedicated MIDI channel. Changing the range or toggling bend ends the current note.
+
+**Articulation** starts at 40%. Move toward **Bend** for vibrato, slides and string bends, or toward **Retrigger** for hammer-ons and pull-offs. A fast bend can sound like a hammer-on to the detector. Try a lower value if it triggers another attack. A stable change beyond the configured range starts a new note within the allowed MIDI keys. Polyphonic and Fixed A4 test bypass these controls.
+
 ## Roadmap
 
 Planned improvements in priority order.
 
-- **Pitch bend** — follow bends and slides smoothly while a single note is sounding.
 - **Polyphonic tracking** — improve experimental chord accuracy and attack timing.
 - **MIDI Polyphonic Expression (MPE)** — bend one note while the other notes in a chord hold their pitch on an MPE-compatible instrument.
 
@@ -110,7 +120,9 @@ New-Item -ItemType Directory -Force target/plugins
 Copy-Item target/release/gt2midi.dll target/plugins/gt2midi.clap
 ```
 
-These commands build the single-note version. For the polyphonic build with its runtime, use the packaging steps below.
+The default build supports both modes. For chord tracking on Windows, place the matching `onnxruntime.dll` from the release ZIP next to `gt2midi.clap` and import the weights as described above. The packaging steps below include the runtime automatically.
+
+For development only, use `cargo test --locked --release --no-default-features` to test single-note tracking without the polyphonic dependencies.
 
 Add `target/plugins` to your DAW's CLAP search path to test a local build. Close the DAW before replacing a loaded plugin.
 

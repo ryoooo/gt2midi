@@ -10,6 +10,8 @@ pub struct Settings {
     pub confirmations: u8,
     pub polyphonic: bool,
     pub probe: bool,
+    pub bend_range: u8, // zero disables pitch bend
+    pub articulation: f32,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -21,6 +23,8 @@ impl Default for Settings {
             confirmations: 2,
             polyphonic: false,
             probe: false,
+            bend_range: 0,
+            articulation: 0.4,
         }
     }
 }
@@ -37,6 +41,7 @@ const PITCH_TIMEOUT: usize = 60 * MS;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
+    PitchBend { value: u16 },
     On { id: i32, note: u8, velocity: f32 },
     Off { id: i32, note: u8 },
 }
@@ -48,12 +53,48 @@ struct Voice {
     velocity: f32,
 }
 
+// Millisecond peak history shared by note and bend decisions.
+struct Envelope {
+    peaks: [f32; 50],
+    index: usize,
+    long: f32,
+}
+impl Default for Envelope {
+    fn default() -> Self {
+        Self {
+            peaks: [0.; 50],
+            index: 0,
+            long: 0.,
+        }
+    }
+}
+impl Envelope {
+    fn push(&mut self, level: f32, age: usize) {
+        if age.is_multiple_of(MS) {
+            self.long = self.peak(50);
+            self.index = (self.index + 1) % 50;
+            self.peaks[self.index] = 0.;
+        }
+        self.peaks[self.index] = self.peaks[self.index].max(level);
+    }
+    fn peak(&self, n: usize) -> f32 {
+        (0..n)
+            .map(|i| self.peaks[(50 + self.index - i) % 50])
+            .fold(0., f32::max)
+    }
+}
 #[derive(Default)]
 struct Tracker {
+    envelope: Envelope,
+    releasing: bool,
+    last_pitch: f32,
+    bend: crate::bend::Bend,
     pitch: Pitch,
     age: usize,
     quiet: usize,
     dropped: usize,
+    release_level: f32,
+    residual_peak: f32,
     peak: f32,
     tail_threshold: f32,
     candidate: Option<u8>,
@@ -64,6 +105,7 @@ struct Tracker {
 }
 
 enum Change {
+    Bend,
     Start(u8, f32),
     Stop,
 }
@@ -71,8 +113,11 @@ enum Change {
 impl Tracker {
     fn restart(&mut self, repick: bool) {
         self.pitch.clear();
+        self.envelope = Envelope::default();
+        self.releasing = false;
         self.age = 0;
         self.dropped = 0;
+        self.residual_peak = 0.;
         self.quiet = 0;
         self.peak = 0.;
         self.matches = 0;
@@ -86,8 +131,22 @@ impl Tracker {
 
     fn step(&mut self, x: f32, s: Settings, active: Option<u8>) -> Option<Change> {
         let level = x.abs();
-        if self.age == 0 && level < s.threshold {
-            return None;
+        if self.age == 0 {
+            // Wait for a fresh attack above the residual vibration after a mute.
+            if level < s.threshold {
+                self.below_gate = self.below_gate.saturating_add(1);
+                self.residual_peak *= 0.999;
+                if self.below_gate >= FAST_RELEASE || self.residual_peak < s.threshold * 0.5 {
+                    self.residual_peak = 0.;
+                }
+                return None;
+            }
+            self.below_gate = 0;
+            if level < self.residual_peak * 2. {
+                self.residual_peak = (self.residual_peak * 0.999).max(level);
+                return None;
+            }
+            self.residual_peak = 0.;
         }
         if level < s.threshold * 0.45 {
             self.quiet += 1;
@@ -113,24 +172,39 @@ impl Tracker {
             self.since_pitch += 1;
             // A fret release can leave quiet string vibration or unpitched contact noise.
             // Compare to the decaying peak so a slow fade keeps its sustain.
-            if level < self.peak * 0.18 {
+            // Hold the reference for the 10 ms release window. Otherwise the
+            // decaying peak can fall below a ringing overtone before Note Off.
+            if self.dropped == 0 {
+                self.release_level = self.peak.max(self.envelope.long) * 0.45;
+            }
+            if level < self.release_level {
                 self.dropped += 1;
-                if self.dropped >= FAST_RELEASE
-                    && (self.below_gate >= FAST_RELEASE || self.since_pitch >= FAST_RELEASE)
-                {
+                self.residual_peak = self.residual_peak.max(level);
+                if self.dropped >= FAST_RELEASE {
+                    // A released string can still have a clear pitch above the gate.
+                    let residual = self.residual_peak;
                     self.restart(false);
+                    self.residual_peak = residual;
                     return Some(Change::Stop);
                 }
             } else {
                 self.dropped = 0;
+                self.residual_peak = 0.;
             }
         }
         self.peak = level.max(self.peak * 0.999);
+        self.envelope.push(level, self.age);
         self.age += 1;
         if !s.probe {
             self.pitch.push(x, self.age);
         }
         if !self.age.is_multiple_of(MS) && self.since_pitch < PITCH_TIMEOUT {
+            return None;
+        }
+        // Do not turn a dying fundamental into a bend or another note
+        // while waiting for the release decision.
+        if self.dropped >= 3 * MS {
+            self.matches = 0;
             return None;
         }
         // Below the gate, only the held pitch can sustain the note.
@@ -139,11 +213,13 @@ impl Tracker {
         let result = if self.quiet >= MS || (below_gate && held.is_none()) {
             None
         } else if s.probe {
-            Some(69)
+            Some((69, 69.))
         } else {
             self.pitch.estimate(s, held)
         }
-        .filter(|&note| !below_gate || held == Some(note));
+        .filter(|&(note, _)| !below_gate || held == Some(note));
+        let pitch = result.map_or(0., |x| x.1);
+        let result = result.map(|x| x.0);
         if self.candidate != result {
             self.candidate = result;
             self.matches = 0;
@@ -156,18 +232,71 @@ impl Tracker {
             return None;
         };
         self.since_pitch = 0;
+        let vibrato = s.bend_range > 0
+            && !below_gate
+            && held.is_some_and(|key| {
+                self.bend.vibrato(pitch - key as f32, self.age / MS) && key == note
+            });
         // Keep small pitch drifts in a fading tail from starting new notes.
         if self.age >= 250 * MS && self.peak < self.tail_threshold {
             // A 6 dB recovery lets a soft pick through even below the original threshold.
             self.tail_threshold = self.tail_threshold.min(self.peak * 2.);
-            if held.is_some_and(|key| key.abs_diff(note) <= 2) {
+            if !vibrato && held.is_some_and(|key| key.abs_diff(note) <= 2.max(s.bend_range)) {
                 self.matches = 0;
                 return None;
+            }
+        }
+        if let Some(key) = held {
+            let recent = self.envelope.peak(5);
+            let reference = self.envelope.long;
+            // Require a steeper decline for continuous bends than for jumps.
+            // The short window can still include a pre-release peak.
+            let jump = key != note && (s.bend_range == 0 || (pitch - self.last_pitch).abs() > 0.4);
+            let harmonic = matches!(note.checked_sub(key), Some(12 | 19))
+                && recent < reference * 0.98
+                && self.pitch.supports_held_period(key, s.a4);
+            let falling = recent < reference * 0.96;
+            self.releasing = harmonic
+                || falling
+                    && (jump
+                        || (pitch - self.last_pitch).abs() > 0.06
+                        || recent < reference * 0.72
+                        || recent < self.envelope.peak(15) * 0.94
+                        || (self.releasing && recent < reference * 0.85));
+            if self.releasing {
+                self.matches = 0;
+                return None;
+            }
+            // Confirm abrupt legato changes across a full envelope window.
+            // A new attack bypasses this path, as does a continuous bend.
+            if jump && self.matches < 6 {
+                self.matches += 1;
+                return None;
+            }
+        }
+        self.last_pitch = pitch;
+        if s.bend_range > 0
+            && let Some(key) = held
+        {
+            if below_gate {
+                return None;
+            }
+            if !self
+                .bend
+                .retrigger(pitch, key, s.bend_range, s.articulation)
+            {
+                return self
+                    .bend
+                    .update(pitch - key as f32, s.bend_range, self.age / MS)
+                    .then_some(Change::Bend);
             }
         }
         self.matches = self.matches.saturating_add(1);
         if self.matches < s.confirmations || (active == Some(note) && !self.repick) {
             return None;
+        }
+        if s.bend_range > 0 {
+            self.bend.start(pitch, note, s.bend_range, self.age / MS);
         }
         self.repick = false;
         self.tail_threshold = self.peak * 0.125; // 18 dB below the onset
@@ -187,6 +316,8 @@ pub struct Engine {
     #[cfg(feature = "polyphonic")]
     pub(crate) overruns: u32,
     tracker: Tracker,
+    bend_range: u8,
+    sent_bend: Option<u16>,
     next_id: i32,
     wanted: [Option<Voice>; 6],
     mode: bool,
@@ -300,6 +431,16 @@ impl Engine {
         mut send: impl FnMut(u32, Event) -> bool,
     ) {
         let mode = s.polyphonic && !s.probe;
+        let mut s = s;
+        s.bend_range = if mode || s.probe {
+            0
+        } else {
+            s.bend_range.min(12)
+        };
+        if self.bend_range != s.bend_range {
+            self.reset();
+            self.bend_range = s.bend_range;
+        }
         if self.probe != s.probe
             || self.mode != mode
             || (mode && self.range != (s.min, s.max))
@@ -349,6 +490,7 @@ impl Engine {
                     self.next_id = id.checked_add(1).unwrap_or(0);
                     self.wanted[0] = Some(Voice { id, note, velocity });
                 }
+                Some(Change::Bend) => {}
                 Some(Change::Stop) => self.wanted[0] = None,
                 None if i != 0 => continue,
                 None => {} // Retry outstanding events at the start of a block.
@@ -368,6 +510,22 @@ impl Engine {
                     return false;
                 }
                 *slot = None;
+            }
+        }
+        let center = crate::bend::CENTER;
+        if self.sent.iter().all(Option::is_none) && self.sent_bend.is_some() {
+            if !send(offset, Event::PitchBend { value: center }) {
+                return false;
+            }
+            self.sent_bend = None;
+        }
+        if self.bend_range > 0 && self.wanted[0].is_some() {
+            let value = self.tracker.bend.value.unwrap_or(center);
+            if self.sent_bend.unwrap_or(center) != value {
+                if !send(offset, Event::PitchBend { value }) {
+                    return false;
+                }
+                self.sent_bend = (value != center).then_some(value);
             }
         }
         for &v in self.wanted.iter().flatten() {

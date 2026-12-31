@@ -1,3 +1,4 @@
+mod bend;
 mod controls;
 pub mod dsp;
 mod editor;
@@ -23,6 +24,11 @@ struct Gt {
 fn clap_note(timing: u32, event: Event, response: Velocity) -> NoteEvent<()> {
     let channel = Channel::Number(0);
     match event {
+        Event::PitchBend { value } => NoteEvent::MidiPitchBend {
+            timing,
+            channel: 0,
+            value: value as f32 / 16383.,
+        },
         Event::On { id, note, velocity } => NoteEvent::NoteOn {
             timing,
             voice_id: VoiceID::ID(id),
@@ -67,7 +73,7 @@ impl Plugin for Gt {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[layout(2), layout(1)];
-    const MIDI_OUTPUT: MidiConfig = MidiConfig::Basic;
+    const MIDI_OUTPUT: MidiConfig = MidiConfig::MidiCCs;
     type SysExMessage = ();
     type BackgroundTask = ();
     type Editor = nice_plug_egui::EguiEditor<editor::App>;

@@ -6,6 +6,12 @@ pub(crate) struct Controls {
     #[cfg(feature = "polyphonic")]
     #[id = "polyphonic"]
     pub(crate) polyphonic: BoolParam,
+    #[id = "pitch_bend"]
+    pub(crate) pitch_bend: BoolParam,
+    #[id = "bend_range"]
+    pub(crate) bend_range: IntParam,
+    #[id = "articulation"]
+    pub(crate) articulation: FloatParam,
     #[id = "probe"]
     pub(crate) probe: BoolParam,
     #[id = "dry"]
@@ -38,6 +44,14 @@ impl Default for Controls {
         Self {
             #[cfg(feature = "polyphonic")]
             polyphonic: BoolParam::new("Polyphonic (experimental)", false),
+            pitch_bend: BoolParam::new("Pitch Bend (experimental)", false),
+            bend_range: IntParam::new("Bend Range", 2, IntRange::Linear { min: 1, max: 12 }),
+            articulation: FloatParam::new(
+                "Articulation",
+                40.,
+                FloatRange::Linear { min: 0., max: 100. },
+            )
+            .with_unit("%"),
             probe: BoolParam::new("Fixed A4 test", false),
             dry: BoolParam::new("Pass DI", false),
             gate: FloatParam::new(
@@ -150,6 +164,12 @@ impl Controls {
             #[cfg(not(feature = "polyphonic"))]
             polyphonic: false,
             probe: self.probe.value(),
+            bend_range: if self.pitch_bend.value() {
+                self.bend_range.value() as u8
+            } else {
+                0
+            },
+            articulation: self.articulation.value() / 100.,
         }
     }
 }

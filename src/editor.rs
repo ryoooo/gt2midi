@@ -14,7 +14,7 @@ use std::{
 };
 
 const WIDTH: f32 = 552.;
-const HEIGHT: f32 = 583.;
+const HEIGHT: f32 = 715.;
 const BG: Color32 = Color32::from_rgb(23, 26, 31);
 const PANEL: Color32 = Color32::from_rgb(14, 17, 21);
 const TRACK: Color32 = Color32::from_rgb(56, 63, 72);
@@ -57,7 +57,7 @@ impl Meters {
                 }
                 0
             }
-            _ => 0,
+            _ => return,
         };
         self.voice.store(value, Relaxed);
     }
@@ -437,25 +437,58 @@ impl View<'_> {
         self.ui
             .painter()
             .rect_filled(self.rect(20., 350., 512., 1.), 0., TRACK);
-        self.label(22., 376., "VELOCITY", 13., GOLD);
-        self.toggle(408., 376., 122., "Fixed Velocity", &c.fixed_velocity);
+        let available = !c.probe.value();
+        #[cfg(feature = "polyphonic")]
+        let available = available && !c.polyphonic.value();
+        self.label(22., 376., "PITCH BEND (EXPERIMENTAL)", 13., MINT);
+        if available {
+            self.toggle(408., 376., 122., "Pitch Bend", &c.pitch_bend);
+        } else {
+            self.value(530., 376., "Mono only", MUTED);
+        }
+        let enabled = available && c.pitch_bend.value();
+        if !enabled {
+            self.cancel_drag(&c.articulation);
+            self.cancel_drag(&c.bend_range);
+        }
+        self.slider(
+            409.,
+            "Bend Range",
+            &c.bend_range,
+            |n| format!("±{n} st"),
+            enabled,
+        );
+        self.slider(
+            442.,
+            "Articulation",
+            &c.articulation,
+            |v| format!("{v:.1}%"),
+            enabled,
+        );
+        self.label(156., 465., "Bend", 13., MUTED);
+        self.value(424., 465., "Retrigger", MUTED);
+        self.ui
+            .painter()
+            .rect_filled(self.rect(20., 482., 512., 1.), 0., TRACK);
+        self.label(22., 508., "VELOCITY", 13., GOLD);
+        self.toggle(408., 508., 122., "Fixed Velocity", &c.fixed_velocity);
         self.velocity_sliders(c, c.fixed_velocity.value());
         self.ui
             .painter()
-            .rect_filled(self.rect(20., 530., 512., 1.), 0., TRACK);
+            .rect_filled(self.rect(20., 662., 512., 1.), 0., TRACK);
         let _hint = self.ui.painter().text(
-            self.point(529., 556.),
+            self.point(529., 688.),
             Align2::RIGHT_CENTER,
             "Double-click to reset",
             FontId::proportional(13.),
             MUTED,
         );
         #[cfg(all(test, feature = "polyphonic"))]
-        assert!(_hint.left() >= self.point(358. + 12., 556.).x);
-        self.toggle(22., 556., 98., "Pass DI", &c.dry);
+        assert!(_hint.left() >= self.point(358. + 12., 688.).x);
+        self.toggle(22., 688., 98., "Pass DI", &c.dry);
         #[cfg(feature = "polyphonic")]
-        self.toggle(252., 556., 106., "Polyphonic", &c.polyphonic);
-        self.toggle(128., 556., 112., "Fixed A4 test", &c.probe);
+        self.toggle(252., 688., 106., "Polyphonic", &c.polyphonic);
+        self.toggle(128., 688., 112., "Fixed A4 test", &c.probe);
     }
     fn velocity_sliders(&mut self, c: &Controls, fixed: bool) {
         let integer = |n: i32| n.to_string();
@@ -465,14 +498,14 @@ impl View<'_> {
             self.cancel_drag(&c.velocity_curve);
             self.cancel_drag(&c.velocity_min);
             self.cancel_drag(&c.velocity_max);
-            self.slider(409., "Fixed value", &c.velocity_value, integer, true);
+            self.slider(541., "Fixed value", &c.velocity_value, integer, true);
         } else {
             self.cancel_drag(&c.velocity_value);
-            self.slider(409., "Gain", &c.velocity_gain, percent, true);
+            self.slider(541., "Gain", &c.velocity_gain, percent, true);
         }
-        self.slider(442., "Curve", &c.velocity_curve, percent, !fixed);
-        self.slider(475., "Minimum", &c.velocity_min, integer, !fixed);
-        self.slider(508., "Maximum", &c.velocity_max, integer, !fixed);
+        self.slider(574., "Curve", &c.velocity_curve, percent, !fixed);
+        self.slider(607., "Minimum", &c.velocity_min, integer, !fixed);
+        self.slider(640., "Maximum", &c.velocity_max, integer, !fixed);
     }
 }
 impl App {
@@ -690,8 +723,8 @@ mod tests {
             f32::from_bits(host.0.load(Relaxed))
         };
         #[cfg(feature = "polyphonic")]
-        assert_eq!(click(pos2(305., 556.)), 1.);
-        assert_eq!(click(pos2(460., 376.)), 1.);
+        assert_eq!(click(pos2(305., 688.)), 1.);
+        assert_eq!(click(pos2(460., 508.)), 1.);
         assert!((click(pos2(290., 195.)) - 0.5).abs() < 0.001);
     }
 
@@ -699,11 +732,11 @@ mod tests {
     fn switching_velocity_mode_ends_drag_once() {
         let c = Controls::default();
         for (y, fixed, param) in [
-            (409., false, c.velocity_gain.as_ptr()),
-            (442., false, c.velocity_curve.as_ptr()),
-            (475., false, c.velocity_min.as_ptr()),
-            (508., false, c.velocity_max.as_ptr()),
-            (409., true, c.velocity_value.as_ptr()),
+            (541., false, c.velocity_gain.as_ptr()),
+            (574., false, c.velocity_curve.as_ptr()),
+            (607., false, c.velocity_min.as_ptr()),
+            (640., false, c.velocity_max.as_ptr()),
+            (541., true, c.velocity_value.as_ptr()),
         ] {
             let ctx = egui::Context::default();
             let host = Host::default();

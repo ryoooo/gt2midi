@@ -30,7 +30,7 @@ jobs:
             target/clap-validator/target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --release --locked --target x86_64-pc-windows-msvc
-      - run: cargo test --release --locked --target x86_64-pc-windows-msvc --features polyphonic
+      - run: cargo test --release --locked --target x86_64-pc-windows-msvc --no-default-features
       - run: python scripts/test_package.py
       - run: python scripts/package.py
       - name: Validate packaged CLAP at 48 kHz
@@ -57,7 +57,7 @@ jobs:
           python-version: '3.13'
       - run: rustup target add aarch64-apple-darwin
       - run: cargo test --release --locked
-      - run: cargo test --release --locked --features polyphonic
+      - run: cargo test --release --locked --no-default-features
       - run: python3 scripts/test_package.py
       - run: python3 scripts/package_macos.py
       - name: Validate packaged CLAP at 48 kHz
