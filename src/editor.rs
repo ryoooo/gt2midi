@@ -1,5 +1,5 @@
 use crate::controls::Controls;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, vec2};
 use nice_plug::{context::gui::GuiContext, editor::dpi::LogicalSize, midi::Key, prelude::*};
 use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
@@ -13,14 +13,18 @@ use std::{
     time::Duration,
 };
 
-const WIDTH: f32 = 552.;
-const HEIGHT: f32 = 715.;
+mod display;
+mod finish;
+const WIDTH: f32 = 840.;
+const HEIGHT: f32 = 574.;
 const BG: Color32 = Color32::from_rgb(23, 26, 31);
 const PANEL: Color32 = Color32::from_rgb(14, 17, 21);
 const TRACK: Color32 = Color32::from_rgb(56, 63, 72);
+const INK: Color32 = Color32::from_rgb(234, 224, 199);
 const TEXT: Color32 = Color32::from_rgb(237, 241, 244);
 const MUTED: Color32 = Color32::from_rgb(163, 175, 188);
 const MINT: Color32 = Color32::from_rgb(91, 226, 189);
+#[cfg(feature = "polyphonic")]
 const GOLD: Color32 = Color32::from_rgb(255, 187, 103);
 
 #[derive(Default)]
@@ -172,7 +176,7 @@ pub(crate) struct App {
     controls: Arc<Controls>,
     meters: Arc<Meters>,
     context: Option<GuiContext>,
-    drag: Option<ParamPtr>,
+    drag: Option<(ParamPtr, f32)>,
     level: f32,
     #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
     import: ImportJob,
@@ -206,7 +210,7 @@ struct View<'a> {
     ui: &'a Ui,
     origin: Pos2,
     setter: ParamSetter<'a>,
-    drag: &'a mut Option<ParamPtr>,
+    drag: &'a mut Option<(ParamPtr, f32)>,
 }
 impl View<'_> {
     fn point(&self, x: f32, y: f32) -> Pos2 {
@@ -233,279 +237,320 @@ impl View<'_> {
             color,
         );
     }
-    fn bar(&self, y: f32, name: &str, value: &str, amount: f32, color: Color32) {
-        self.label(34., y, name, 13., MUTED);
-        for i in 0..36 {
-            let fill = if (i as f32) < amount * 36. {
-                color
-            } else {
-                TRACK
-            };
-            self.ui.painter().rect_filled(
-                self.rect(105. + i as f32 * 6., y - 5., 4., 10.),
-                1.,
-                fill,
-            );
-        }
-        self.value(405., y, value, color);
-    }
-    fn header(&self, level: f32, voice: u32, notes: u64) {
-        let p = self.ui.painter();
-        for (i, h) in [8., 17., 26., 13., 6.].into_iter().enumerate() {
-            p.rect_filled(
-                self.rect(21. + i as f32 * 5., 26. - h / 2., 3., h),
-                1.,
-                MINT,
-            );
-        }
-        self.label(54., 25., "gt2midi", 23., TEXT);
-        self.value(530., 26., concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
-        p.rect_filled(self.rect(18., 52., 516., 88.), 8., PANEL);
-        let db = 20. * level.log10();
-        let input = if db < -72. {
-            "– dB".to_string()
-        } else {
-            format!("{db:.1} dB")
-        };
-        self.bar(81., "Input", &input, ((db + 72.) / 72.).clamp(0., 1.), MINT);
-        let velocity = voice & 255;
-        self.bar(
-            111.,
-            "Velocity",
-            &velocity.to_string(),
-            velocity as f32 / 127.,
-            GOLD,
-        );
-        p.rect_filled(self.rect(419., 66., 1., 60.), 0., TRACK);
-        let chord = notes.count_ones() > 1;
-        let note = if chord {
-            let names: Vec<_> = (0..53)
-                .filter(|i| notes & (1u64 << i) != 0)
-                .map(|i| note_name(i + 36))
-                .collect();
-            names
-                .chunks(3)
-                .map(|row| row.join(" "))
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else if notes != 0 {
-            note_name(notes.trailing_zeros() as u8 + 36)
-        } else if voice == 0 {
-            "–".to_string()
-        } else {
-            note_name((voice >> 8) as u8)
-        };
-        p.text(
-            self.point(477., 80.),
+    fn center(&self, x: f32, y: f32, text: &str, size: f32, color: Color32) {
+        self.ui.painter().text(
+            self.point(x, y),
             Align2::CENTER_CENTER,
-            note,
-            FontId::monospace(if chord { 12. } else { 32. }),
-            TEXT,
-        );
-        p.text(
-            self.point(477., 115.),
-            Align2::CENTER_CENTER,
-            "NOTE",
-            FontId::proportional(11.),
-            MUTED,
+            text,
+            FontId::proportional(size),
+            color,
         );
     }
 
-    fn slider<P: Param>(
-        &mut self,
-        y: f32,
-        label: &str,
-        param: &P,
-        format: impl FnOnce(P::Plain) -> String,
-        enabled: bool,
-    ) {
-        let value = format(param.modulated_plain_value());
-        let rail = self.rect(156., y - 2., 268., 4.);
-        let ui = self.ui;
-        let r = ui.interact(
-            self.rect(148., y - 15., 284., 30.),
-            ui.scope_id().with(label),
-            if enabled {
-                Sense::click_and_drag()
-            } else {
-                Sense::hover()
-            },
-        );
-        if enabled {
-            let click = r.clicked();
-            if r.drag_started() {
-                *self.drag = Some(param.as_ptr());
-            }
-            let active = *self.drag == Some(param.as_ptr());
-            if r.drag_started() || click {
-                self.setter.begin_set_parameter(param);
-            }
-            if r.double_clicked() {
-                self.setter
-                    .set_parameter(param, param.default_plain_value());
-            } else if ((active && r.dragged()) || click)
-                && let Some(pos) = r.interact_pointer_pos()
-            {
-                let t = ((pos.x - rail.left()) / rail.width()).clamp(0., 1.);
-                self.setter.set_parameter(param, param.preview_plain(t));
-            }
-            if r.drag_stopped() {
-                self.cancel_drag(param);
-            } else if click {
-                self.setter.end_set_parameter(param);
-            }
-        }
-        let tint = if enabled { MINT } else { TRACK };
-        let fg = if enabled {
-            TEXT
-        } else {
-            Color32::from_gray(115)
-        };
-        self.label(22., y, label, 15., fg);
-        let p = ui.painter();
-        let knob =
-            rail.left_center() + vec2(rail.width() * param.unmodulated_normalized_value(), 0.);
-        p.rect_filled(rail, 2., TRACK);
+    fn button(&self, rect: Rect, label: &str, on: bool, hover: bool) {
+        let p = self.ui.painter();
+        finish::key(self.ui, rect, hover, label);
+        let lamp = rect.left_center() + vec2(17., -1.);
         p.rect_filled(
-            Rect::from_min_max(rail.min, pos2(knob.x, rail.bottom())),
-            2.,
-            tint,
+            Rect::from_center_size(lamp, vec2(12., 12.)),
+            3.,
+            Color32::BLACK,
         );
-        p.circle_filled(
-            knob,
-            if enabled && (r.hovered() || r.dragged()) {
-                8.
-            } else {
-                6.
-            },
-            tint,
-        );
-        self.value(529., y, &value, fg);
-    }
-    fn cancel_drag<P: Param>(&mut self, param: &P) {
-        if *self.drag == Some(param.as_ptr()) {
-            self.setter.end_set_parameter(param);
-            *self.drag = None;
+        if on {
+            p.circle_filled(lamp, 9., Color32::from_white_alpha(22));
+            p.circle_filled(lamp, 6., Color32::from_white_alpha(65));
         }
+        p.rect_filled(
+            Rect::from_center_size(lamp, vec2(8., 8.)),
+            2.,
+            if on { INK } else { TRACK },
+        );
+        p.text(
+            rect.center() + vec2(6., 0.),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(13.),
+            INK,
+        );
     }
-    fn toggle(&self, x: f32, y: f32, w: f32, label: &str, param: &BoolParam) {
-        let rect = self.rect(x, y - 13., w, 26.);
+
+    fn switch(&self, x: f32, y: f32, w: f32, label: &str, param: &BoolParam, mode: Option<bool>) {
+        let rect = self.rect(x, y - 17., w, 34.);
         let r = self
             .ui
             .interact(rect, self.ui.scope_id().with(label), Sense::click());
-        if r.clicked() {
+        let on = param.value() == mode.unwrap_or(true);
+        if r.clicked() && (!on || mode.is_none()) {
             self.setter.begin_set_parameter(param);
             self.setter.set_parameter(param, !param.value());
             self.setter.end_set_parameter(param);
         }
-        let on = param.value();
-        let p = self.ui.painter();
-        p.rect_filled(
-            rect,
-            5.,
-            if on {
-                MINT
-            } else if r.hovered() {
-                TRACK
-            } else {
-                PANEL
-            },
-        );
-        p.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.),
-            if on { BG } else { TEXT },
-        );
+        self.button(rect, label, on, r.hovered());
     }
-    fn controls(&mut self, c: &Controls) {
-        let integer = |n: i32| n.to_string();
-        let note = |n: i32| note_name(n as u8);
-        self.label(22., 165., "TRACKING", 13., MINT);
-        self.slider(195., "Gate", &c.gate, |v| format!("{v:.1} dB"), true);
-        self.slider(228., "Stable frames", &c.confirmations, integer, true);
-        self.slider(261., "Low MIDI", &c.low, note, true);
-        self.slider(294., "High MIDI", &c.high, note, true);
-        self.slider(
-            327.,
-            "Tuning · A4",
-            &c.tuning,
-            |v| format!("{v:.1} Hz"),
-            true,
+
+    fn cancel_drag<P: Param>(&mut self, param: &P) {
+        if self.drag.is_some_and(|(id, _)| id == param.as_ptr()) {
+            self.setter.end_set_parameter(param);
+            *self.drag = None;
+        }
+    }
+
+    fn adjust<P: Param>(&mut self, rect: Rect, label: &str, param: &P, enabled: bool) -> bool {
+        if !enabled {
+            self.cancel_drag(param);
+            return false;
+        }
+        let r = self.ui.interact(
+            rect,
+            self.ui.scope_id().with(label),
+            Sense::click_and_drag(),
         );
+        if r.double_clicked() {
+            self.setter.begin_set_parameter(param);
+            self.setter
+                .set_parameter(param, param.default_plain_value());
+            self.setter.end_set_parameter(param);
+        }
+        if r.drag_started() {
+            self.setter.begin_set_parameter(param);
+            *self.drag = Some((param.as_ptr(), param.unmodulated_normalized_value()));
+        }
+        // Accumulate before quantizing so even a slow drag can move an integer control.
+        if r.dragged()
+            && let Some((id, t)) = self.drag
+            && *id == param.as_ptr()
+        {
+            let d = r.drag_delta();
+            let scale = if self.ui.input(|i| i.modifiers.shift) {
+                1800.
+            } else {
+                180.
+            };
+            *t = (*t + (d.x - d.y) / scale).clamp(0., 1.);
+            self.setter.set_parameter(param, param.preview_plain(*t));
+        }
+        if r.drag_stopped() {
+            self.cancel_drag(param);
+        }
+        let hot = r.hovered() || r.dragged();
+        r.on_hover_text("Drag up or right · Shift for fine adjustment · Double-click to reset");
+        hot
+    }
+
+    fn knob<P: Param>(
+        &mut self,
+        xy: (f32, f32),
+        label: &str,
+        param: &P,
+        value: String,
+        enabled: bool,
+    ) {
+        let (x, y) = xy;
+        let large = label == "ARTICULATION";
+        let radius = if large { 43. } else { 29. };
+        let center = self.point(x, y);
+        let hot = self.adjust(
+            Rect::from_center_size(center, vec2(106., 2. * radius + 42.)),
+            label,
+            param,
+            enabled,
+        );
+        let p = self.ui.painter();
+        let direction = |t: f32| egui::Vec2::angled((t * 1.5 - 1.25) * std::f32::consts::PI);
+        let fg = if !enabled {
+            MUTED
+        } else if hot {
+            MINT
+        } else {
+            INK
+        };
+        finish::dial(self.ui, center, radius, label);
+        for i in 0..=24 {
+            let dir = direction(i as f32 / 24.);
+            let len = if i % 4 == 0 { 9. } else { 5. };
+            p.line_segment(
+                [center + dir * (radius + 3.), center + dir * (radius + len)],
+                (1., fg),
+            );
+        }
+        let dir = direction(param.unmodulated_normalized_value());
+        p.line_segment(
+            [center + dir * radius * 0.33, center + dir * (radius * 0.86)],
+            (3., if large { PANEL } else { fg }),
+        );
+        self.center(x, y - radius - 17., label, 13., fg);
+        self.center(x, y + radius + 10., &value, 13., fg);
+    }
+
+    fn field<P: Param>(
+        &mut self,
+        x: f32,
+        y: f32,
+        label: &str,
+        param: &P,
+        value: String,
+        enabled: bool,
+    ) {
+        let rect = self.rect(x - 53., y - 15., 106., 30.);
+        let hot = self.adjust(rect, label, param, enabled);
         self.ui
             .painter()
-            .rect_filled(self.rect(20., 350., 512., 1.), 0., TRACK);
+            .rect_filled(rect.translate(vec2(0., 1.)), 4., TRACK);
+        self.ui.painter().rect_filled(rect, 4., Color32::BLACK);
+        self.ui.painter().rect_filled(rect.shrink(2.), 3., PANEL);
+        self.center(x, y - 26., label, 12., MUTED);
+        self.center(
+            x,
+            y,
+            &value,
+            15.,
+            if hot {
+                MINT
+            } else if enabled {
+                INK
+            } else {
+                MUTED
+            },
+        );
+    }
+
+    fn panel(&self) {
+        let p = self.ui.painter();
+        p.rect_filled(self.rect(0., 0., WIDTH, HEIGHT), 9., PANEL);
+        finish::chassis(self.ui, self.rect(9., 1., WIDTH - 18., HEIGHT - 2.));
+        self.label(47., 26., "gt2midi", 29., INK);
+        self.label(174., 28., "G U I T A R   T O   M I D I", 12., MUTED);
+        for (x, title) in [
+            (42., "T R A C K I N G"),
+            (311., "P I T C H   B E N D"),
+            (577., "V E L O C I T Y"),
+        ] {
+            self.label(x, 248., title, 14., INK);
+            p.rect_filled(self.rect(x + 140., 248., 81., 1.), 0., MUTED);
+        }
+        for x in [286., 554.] {
+            p.rect_filled(self.rect(x, 240., 1., 267.), 0., MUTED);
+        }
+        p.rect_filled(self.rect(28., 517., 784., 1.), 0., MUTED);
+    }
+
+    fn controls(&mut self, c: &Controls) {
+        #[cfg(feature = "polyphonic")]
+        {
+            self.switch(606., 28., 92., "MONO", &c.polyphonic, Some(false));
+            self.switch(704., 28., 92., "POLY", &c.polyphonic, Some(true));
+        }
+        self.knob(
+            (98., 318.),
+            "GATE",
+            &c.gate,
+            format!("{:.1} dB", c.gate.value()),
+            true,
+        );
+        self.knob(
+            (217., 318.),
+            "STABLE",
+            &c.confirmations,
+            c.confirmations.value().to_string(),
+            true,
+        );
+        self.field(
+            98.,
+            409.,
+            "LOW MIDI",
+            &c.low,
+            note_name(c.low.value() as u8),
+            true,
+        );
+        self.field(
+            217.,
+            409.,
+            "HIGH MIDI",
+            &c.high,
+            note_name(c.high.value() as u8),
+            true,
+        );
+        self.field(
+            157.,
+            478.,
+            "TUNING · A4",
+            &c.tuning,
+            format!("{:.1} Hz", c.tuning.value()),
+            true,
+        );
         let available = !c.probe.value();
         #[cfg(feature = "polyphonic")]
         let available = available && !c.polyphonic.value();
-        self.label(22., 376., "PITCH BEND (EXPERIMENTAL)", 13., MINT);
         if available {
-            self.toggle(408., 376., 122., "Pitch Bend", &c.pitch_bend);
+            self.switch(309., 312., 100., "ENABLE", &c.pitch_bend, None);
         } else {
-            self.value(530., 376., "Mono only", MUTED);
+            self.center(359., 312., "Mono only", 13., MUTED);
         }
         let enabled = available && c.pitch_bend.value();
-        if !enabled {
-            self.cancel_drag(&c.articulation);
-            self.cancel_drag(&c.bend_range);
-        }
-        self.slider(
-            409.,
-            "Bend Range",
+        self.field(
+            477.,
+            312.,
+            "BEND RANGE",
             &c.bend_range,
-            |n| format!("±{n} st"),
+            format!("±{} st", c.bend_range.value()),
             enabled,
         );
-        self.slider(
-            442.,
-            "Articulation",
+        self.knob(
+            (420., 424.),
+            "ARTICULATION",
             &c.articulation,
-            |v| format!("{v:.1}%"),
+            format!("{:.1}%", c.articulation.value()),
             enabled,
         );
-        self.label(156., 465., "Bend", 13., MUTED);
-        self.value(424., 465., "Retrigger", MUTED);
-        self.ui
-            .painter()
-            .rect_filled(self.rect(20., 482., 512., 1.), 0., TRACK);
-        self.label(22., 508., "VELOCITY", 13., GOLD);
-        self.toggle(408., 508., 122., "Fixed Velocity", &c.fixed_velocity);
-        self.velocity_sliders(c, c.fixed_velocity.value());
-        self.ui
-            .painter()
-            .rect_filled(self.rect(20., 662., 512., 1.), 0., TRACK);
-        let _hint = self.ui.painter().text(
-            self.point(529., 688.),
-            Align2::RIGHT_CENTER,
-            "Double-click to reset",
-            FontId::proportional(13.),
-            MUTED,
-        );
-        #[cfg(all(test, feature = "polyphonic"))]
-        assert!(_hint.left() >= self.point(358. + 12., 688.).x);
-        self.toggle(22., 688., 98., "Pass DI", &c.dry);
-        #[cfg(feature = "polyphonic")]
-        self.toggle(252., 688., 106., "Polyphonic", &c.polyphonic);
-        self.toggle(128., 688., 112., "Fixed A4 test", &c.probe);
+        self.center(346., 473., "BEND", 11., MUTED);
+        self.center(496., 473., "RETRIGGER", 11., MUTED);
+        self.velocity_knobs(c, c.fixed_velocity.value());
+        self.switch(47., 546., 148., "PASS DI", &c.dry, None);
+        self.switch(207., 546., 185., "FIXED A4 TEST", &c.probe, None);
+        self.switch(404., 546., 193., "FIXED VELOCITY", &c.fixed_velocity, None);
     }
-    fn velocity_sliders(&mut self, c: &Controls, fixed: bool) {
-        let integer = |n: i32| n.to_string();
-        let percent = |v: f32| format!("{v:.1}%");
+
+    fn velocity_knobs(&mut self, c: &Controls, fixed: bool) {
         if fixed {
             self.cancel_drag(&c.velocity_gain);
-            self.cancel_drag(&c.velocity_curve);
-            self.cancel_drag(&c.velocity_min);
-            self.cancel_drag(&c.velocity_max);
-            self.slider(541., "Fixed value", &c.velocity_value, integer, true);
+            self.knob(
+                (623., 318.),
+                "VALUE",
+                &c.velocity_value,
+                c.velocity_value.value().to_string(),
+                true,
+            );
         } else {
             self.cancel_drag(&c.velocity_value);
-            self.slider(541., "Gain", &c.velocity_gain, percent, true);
+            self.knob(
+                (623., 318.),
+                "GAIN",
+                &c.velocity_gain,
+                format!("{:.1}%", c.velocity_gain.value()),
+                true,
+            );
         }
-        self.slider(574., "Curve", &c.velocity_curve, percent, !fixed);
-        self.slider(607., "Minimum", &c.velocity_min, integer, !fixed);
-        self.slider(640., "Maximum", &c.velocity_max, integer, !fixed);
+        self.knob(
+            (744., 318.),
+            "CURVE",
+            &c.velocity_curve,
+            format!("{:.1}%", c.velocity_curve.value()),
+            !fixed,
+        );
+        self.knob(
+            (623., 449.),
+            "MIN",
+            &c.velocity_min,
+            c.velocity_min.value().to_string(),
+            !fixed,
+        );
+        self.knob(
+            (744., 449.),
+            "MAX",
+            &c.velocity_max,
+            c.velocity_max.value().to_string(),
+            !fixed,
+        );
     }
 }
 impl App {
@@ -526,7 +571,7 @@ impl NiceEguiApp for App {
         Ok(())
     }
     fn editor_closed(&mut self) {
-        if let (Some(context), Some(param)) = (self.context.take(), self.drag.take()) {
+        if let (Some(context), Some((param, _))) = (self.context.take(), self.drag.take()) {
             // SAFETY: drag only contains a parameter owned by self.controls, still alive here.
             unsafe { context.raw_end_set_parameter(param) };
         }
@@ -543,10 +588,12 @@ impl NiceEguiApp for App {
             setter: context.param_setter(),
         };
         self.level = f32::from_bits(self.meters.peak.swap(0, Relaxed)).max(self.level * 0.85);
-        view.header(
+        view.panel();
+        view.display(
             self.level,
             self.meters.voice.load(Relaxed),
             self.meters.notes.load(Relaxed),
+            self.controls.gate.value(),
         );
         #[cfg(feature = "polyphonic")]
         let polyphonic = self.controls.polyphonic.value() && !self.controls.probe.value();
@@ -554,25 +601,22 @@ impl NiceEguiApp for App {
         if polyphonic {
             match self.meters.backend.load(Relaxed) {
                 0 if self.controls.tuning.value() != 440. => {
-                    view.label(185., 25., "Set A4 to 440 Hz", 13., GOLD)
+                    view.label(365., 26., "Set A4 to 440 Hz", 13., GOLD)
                 }
-                0 => view.label(185., 25., "Model unavailable", 13., GOLD),
+                0 => view.label(365., 26., "Model unavailable", 13., GOLD),
                 1 => {}
-                n => view.label(185., 25., &format!("Resets: {}", n - 1), 13., GOLD),
+                n => view.label(365., 26., &format!("Resets: {}", n - 1), 13., GOLD),
             }
         }
         #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
         {
-            let rect = view.rect(365., 12., 108., 26.);
+            let rect = view.rect(609., 529., 187., 34.);
             let response = ui.interact(rect, ui.scope_id().with("checkpoint"), Sense::click());
-            ui.painter()
-                .rect_filled(rect, 5., if response.hovered() { TRACK } else { PANEL });
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "Import Model",
-                FontId::proportional(13.),
-                TEXT,
+            view.button(
+                rect,
+                "IMPORT MODEL",
+                self.import.handle.is_some(),
+                response.hovered(),
             );
             let job = &mut self.import.handle;
             if response.clicked() && job.is_none() {
@@ -612,7 +656,7 @@ impl NiceEguiApp for App {
             if let Some(status) = self.import.status {
                 response.on_hover_text(status);
                 if !polyphonic {
-                    view.label(185., 25., status, 13., MUTED);
+                    view.label(365., 26., status, 13., MUTED);
                 } else if status == "Import failed" {
                     ui.painter().rect_filled(rect, 5., PANEL);
                     ui.painter().text(
@@ -632,6 +676,7 @@ impl NiceEguiApp for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::pos2;
 
     #[cfg(all(feature = "polyphonic", unix))]
     #[test]
@@ -699,7 +744,7 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 View {
                     ui,
                     origin: Pos2::ZERO,
@@ -708,6 +753,7 @@ mod tests {
                 }
                 .controls(&controls);
             });
+            output.textures_delta.clear();
         };
         frame(vec![]);
         let mut click = |pos| {
@@ -723,20 +769,20 @@ mod tests {
             f32::from_bits(host.0.load(Relaxed))
         };
         #[cfg(feature = "polyphonic")]
-        assert_eq!(click(pos2(305., 688.)), 1.);
-        assert_eq!(click(pos2(460., 508.)), 1.);
-        assert!((click(pos2(290., 195.)) - 0.5).abs() < 0.001);
+        assert_eq!(click(pos2(750., 28.)), 1.);
+        assert_eq!(click(pos2(490., 546.)), 1.);
+        assert_eq!(click(pos2(353., 312.)), 1.);
     }
 
     #[test]
     fn switching_velocity_mode_ends_drag_once() {
         let c = Controls::default();
-        for (y, fixed, param) in [
-            (541., false, c.velocity_gain.as_ptr()),
-            (574., false, c.velocity_curve.as_ptr()),
-            (607., false, c.velocity_min.as_ptr()),
-            (640., false, c.velocity_max.as_ptr()),
-            (541., true, c.velocity_value.as_ptr()),
+        for (x, y, fixed, param) in [
+            (623., 318., false, c.velocity_gain.as_ptr()),
+            (744., 318., false, c.velocity_curve.as_ptr()),
+            (623., 449., false, c.velocity_min.as_ptr()),
+            (744., 449., false, c.velocity_max.as_ptr()),
+            (623., 318., true, c.velocity_value.as_ptr()),
         ] {
             let ctx = egui::Context::default();
             let host = Host::default();
@@ -746,17 +792,18 @@ mod tests {
                     events,
                     ..Default::default()
                 };
-                let _ = ctx.run_ui(input, |ui| {
+                let mut output = ctx.run_ui(input, |ui| {
                     View {
                         ui,
                         origin: Pos2::ZERO,
                         setter: ParamSetter::new(&host),
                         drag: &mut drag,
                     }
-                    .velocity_sliders(&c, fixed);
+                    .velocity_knobs(&c, fixed);
                 });
+                output.textures_delta.clear();
             };
-            let pos = pos2(200., y);
+            let pos = pos2(x, y);
             let button = |pos, pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
@@ -768,12 +815,34 @@ mod tests {
                 fixed,
                 vec![egui::Event::PointerMoved(pos), button(pos, true)],
             );
-            frame(fixed, vec![egui::Event::PointerMoved(pos2(250., y))]);
+            frame(fixed, vec![egui::Event::PointerMoved(pos2(x + 30., y))]);
             assert_eq!(*host.1.lock().unwrap(), [(param, true)]);
+            assert!(f32::from_bits(host.0.load(Relaxed)) > 0.);
             frame(!fixed, vec![]);
             assert_eq!(*host.1.lock().unwrap(), [(param, true), (param, false)]);
-            frame(fixed, vec![button(pos2(250., y), false)]);
+            frame(fixed, vec![button(pos2(x + 30., y), false)]);
             assert_eq!(host.1.lock().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn display_lights_only_held_keys_including_sharps_and_range_limits() {
+        let ctx = egui::Context::default();
+        let host = Host::default();
+        for keys in [&[][..], &[40], &[36, 37, 54, 61, 75, 88]] {
+            let notes = keys.iter().fold(0u64, |mask, n| mask | 1u64 << (n - 36));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                View {
+                    ui,
+                    origin: Pos2::ZERO,
+                    setter: ParamSetter::new(&host),
+                    drag: &mut None,
+                }
+                .display(0.1, 96, notes, -44.);
+            });
+            output.textures_delta.clear();
+            let lit=output.shapes.iter().filter(|s|matches!(&s.shape, egui::Shape::Rect(r) if r.fill==MINT && r.rect.top()>=178.)).count();
+            assert_eq!(lit, keys.len());
         }
     }
 
