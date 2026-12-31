@@ -116,11 +116,12 @@ For local secret scanning, install [prek](https://github.com/j178/prek) and [Git
 
 ## Package a macOS release
 
-On an Apple Silicon Mac with Xcode Command Line Tools, rustup and Python 3, run:
+On an Apple Silicon Mac with Xcode Command Line Tools, rustup and Python 3.13, run:
 
 ```sh
 rustup target add aarch64-apple-darwin
 python3 scripts/package_macos.py
+python3 scripts/validate_clap.py
 ```
 
 The script downloads the SHA-256-pinned arm64 ONNX Runtime archive from Microsoft, checks both binaries for arm64, verifies the signature and loads the native CLAP entry from the extracted bundle before writing the ZIP and SHA-256 checksum to `target/dist`.
