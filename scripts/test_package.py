@@ -1,8 +1,32 @@
+import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from package import archive, check, notices
+
+
+class MacPackageTests(unittest.TestCase):
+    def test_reject_modified_runtime(self):
+        with self.assertRaisesRegex(ValueError, "unexpected vendor file"):
+            archive({"libonnxruntime.dylib": b"modified"}, verified_files={"libonnxruntime.dylib": b"original"})
+
+    def test_reject_unverified_runtime_archive(self):
+        from package_macos import ORT, runtime_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / f"{ORT}.tgz").write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "Unexpected ONNX Runtime archive"):
+                runtime_files(Path(tmp))
+
+    def test_bundle_permissions(self):
+        binary = "gt2midi.clap/Contents/MacOS/gt2midi"
+        plist = "gt2midi.clap/Contents/Info.plist"
+        data = archive({binary: b"plugin", plist: b"info"}, executables=(binary,))
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertEqual(z.getinfo(binary).external_attr >> 16, 0o100755)
+            self.assertEqual(z.getinfo(plist).external_attr >> 16, 0o100644)
 
 
 class NoticesTests(unittest.TestCase):

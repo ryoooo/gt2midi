@@ -70,25 +70,67 @@ impl Meters {
 
 // A native modal picker pumps Windows messages. Running it inside an egui
 // frame can re-enter the plugin's window callback while the frame is borrowed.
-#[cfg(all(feature = "polyphonic", windows))]
+#[cfg(all(
+    feature = "polyphonic",
+    any(windows, target_os = "macos", all(test, unix))
+))]
 #[derive(Default)]
 struct ImportJob {
     handle: Option<std::thread::JoinHandle<Option<Result<(), String>>>>,
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    cancel: Option<std::sync::mpsc::Sender<()>>,
+    #[cfg(any(windows, target_os = "macos"))]
     status: Option<&'static str>,
 }
 
-#[cfg(all(feature = "polyphonic", windows))]
+#[cfg(all(
+    feature = "polyphonic",
+    any(windows, target_os = "macos", all(test, unix))
+))]
 impl Drop for ImportJob {
     fn drop(&mut self) {
-        // Never detach a thread executing plugin code across DLL unload.
+        // Disconnect before joining, even if the picker hasn't spawned yet.
+        #[cfg(any(target_os = "macos", all(test, unix)))]
+        drop(self.cancel.take());
+        // Never detach a thread executing plugin code across plugin unload.
         if let Some(job) = self.handle.take() {
             let _ = job.join();
         }
     }
 }
 
-#[cfg(all(feature = "polyphonic", windows))]
-fn pick_and_import() -> Option<Result<(), String>> {
+#[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
+fn pick_and_import(
+    #[cfg(target_os = "macos")] cancel: std::sync::mpsc::Receiver<()>,
+) -> Option<Result<(), String>> {
+    #[cfg(target_os = "macos")]
+    let path = {
+        // Keep the modal panel outside the host's AppKit event loop.
+        use std::process::Stdio;
+        let output = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                r#"POSIX path of (choose file with prompt "Select gdi2m .pt weights")"#,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|child| wait_for_picker(child, cancel));
+        let output = match output {
+            Ok(None) => return None,
+            Ok(Some(output)) => output,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return (!error.contains("(-128)")).then(|| Err(error.into_owned()));
+        }
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    };
+    #[cfg(windows)]
     let path = rfd::FileDialog::new()
         .add_filter("gdi2m weights", &["pt"])
         .pick_file()?;
@@ -99,13 +141,40 @@ fn pick_and_import() -> Option<Result<(), String>> {
     )
 }
 
+#[cfg(all(feature = "polyphonic", any(target_os = "macos", all(test, unix))))]
+fn wait_for_picker(
+    mut child: std::process::Child,
+    cancel: std::sync::mpsc::Receiver<()>,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        if !matches!(
+            cancel.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Timeout)
+        ) {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(None);
+        }
+        match child.try_wait() {
+            Ok(None) => continue,
+            Ok(Some(_)) => return child.wait_with_output().map(Some),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        }
+    }
+}
+
 pub(crate) struct App {
     controls: Arc<Controls>,
     meters: Arc<Meters>,
     context: Option<GuiContext>,
     drag: Option<ParamPtr>,
     level: f32,
-    #[cfg(all(feature = "polyphonic", windows))]
+    #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
     import: ImportJob,
 }
 
@@ -119,7 +188,7 @@ pub(crate) fn create(controls: Arc<Controls>, meters: Arc<Meters>) -> Option<Egu
             meters,
             context: None,
             drag: None,
-            #[cfg(all(feature = "polyphonic", windows))]
+            #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
             import: ImportJob::default(),
             level: 0.,
         },
@@ -459,7 +528,7 @@ impl NiceEguiApp for App {
                 n => view.label(185., 25., &format!("Resets: {}", n - 1), 13., GOLD),
             }
         }
-        #[cfg(all(feature = "polyphonic", windows))]
+        #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
         {
             let rect = view.rect(365., 12., 108., 26.);
             let response = ui.interact(rect, ui.scope_id().with("checkpoint"), Sense::click());
@@ -474,6 +543,12 @@ impl NiceEguiApp for App {
             );
             let job = &mut self.import.handle;
             if response.clicked() && job.is_none() {
+                #[cfg(target_os = "macos")]
+                let pick_and_import = {
+                    let (sender, receiver) = std::sync::mpsc::channel();
+                    self.import.cancel = Some(sender);
+                    move || pick_and_import(receiver)
+                };
                 match std::thread::Builder::new()
                     .name("gt2midi-import".into())
                     .spawn(pick_and_import)
@@ -524,6 +599,32 @@ impl NiceEguiApp for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(feature = "polyphonic", unix))]
+    #[test]
+    fn dropping_import_job_cancels_picker() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            done.send(wait_for_picker(child, receiver)).unwrap();
+            None
+        });
+        let job = ImportJob {
+            handle: Some(handle),
+            cancel: Some(sender),
+            #[cfg(target_os = "macos")]
+            status: None,
+        };
+        let start = std::time::Instant::now();
+        drop(job);
+        assert!(result.try_recv().unwrap().unwrap().is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
     use nice_plug::context::gui::GuiContextInner;
 
     #[derive(Default)]
@@ -650,7 +751,7 @@ mod tests {
             meters: Arc::default(),
             context: None,
             drag: None,
-            #[cfg(all(feature = "polyphonic", windows))]
+            #[cfg(all(feature = "polyphonic", any(windows, target_os = "macos")))]
             import: ImportJob::default(),
             level: 0.9,
         };
