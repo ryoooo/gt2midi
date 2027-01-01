@@ -2,29 +2,26 @@
 
 [![Verify releases](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/ryoooo/gt2midi/actions/workflows/package.yml)
 
-**gt2midi is a real-time guitar-to-MIDI CLAP plugin written in Rust, with deep learning for polyphonic pitch detection.**
+gt2midi is a CLAP plugin that turns your electric guitar playing into MIDI in real time. Feed it a clean mono signal from your audio interface and route its MIDI output to a software instrument in your DAW. You don't need a special pickup or a virtual MIDI driver.
 
-Play software instruments with a standard electric guitar. All you need is a clean mono signal from your audio interface. No special pickup or virtual MIDI driver is required.
+By default, gt2midi tracks one note at a time using lightweight DSP. How hard you pick determines the MIDI velocity. Single-note tracking works without a model.
 
-**Rust · CLAP · Windows x64 · macOS Apple Silicon (experimental) · 48 kHz · CPU inference**
+Bend and chord tracking are experimental.
 
-- **Mono pitch bend (experimental)** — Track bends and vibrato on a single note. [Setup and limitations](#mono-pitch-bend-experimental).
-- **Polyphonic tracking (experimental)** — A CNN-GRU neural network detects up to six distinct pitches at once. [Model weights are supplied separately](POLYPHONIC.md#import-weights).
-- **Single-note tracking** — Lightweight DSP detects one note at a time by default, without a model.
-- **Offline playback** — Inference runs locally on your CPU. No GPU, Python or internet connection is required to play.
-- **Picking dynamics** — The plugin translates the strength of each pick attack into MIDI velocity.
+- [Mono pitch bend](#mono-pitch-bend-experimental) follows bends and vibrato on a single note. MPE isn't supported.
+- **Poly** uses a CNN-GRU neural network to detect up to six distinct pitches at once. [Download the model weights separately](POLYPHONIC.md#import-weights).
+
+gt2midi is written in Rust and runs at 48 kHz on Windows x64 and Apple Silicon Macs (experimental). Inference runs locally on your CPU, so you can play offline without a GPU or Python.
 
 Thanks to Maxim Mashkov for [gdi2m](https://github.com/maximmashkov1/gdi2m/tree/0.1.0). Its feature extraction, streaming graph and note detection logic power polyphonic tracking. Both the [gdi2m code](https://github.com/maximmashkov1/gdi2m/blob/0.1.0/LICENSE) and the [author's published weights](https://github.com/maximmashkov1/gdi2m/issues/1#issuecomment-7773834368) are MIT-licensed (© 2026 Maxim Mashkov).
 
-Tested in **REAPER 7** on **Windows 11 x64**. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. Other hosts have not been tested.
+We've tested gt2midi in REAPER 7 on Windows 11 x64. Other DAWs may work if they can load CLAP audio effects and route MIDI from an effect to a software instrument. We haven't tested other hosts.
 
 ![gt2midi in REAPER displaying E2 and MIDI note 040](assets/editor.png)
 
-In mono mode, play one note at a time. Experimental pitch bend follows single notes. MPE is not supported. Route your guitar input through gt2midi, then send its MIDI output to a software instrument.
-
 ## Installation
 
-Each platform ships one plugin. It starts in single-note mode. Select **Poly** in the same plugin for experimental chord tracking.
+Each platform comes with one plugin for both modes. It starts in single-note mode. Once you've imported the model weights, select **Poly** to track chords.
 
 ### Windows x64
 
@@ -34,9 +31,11 @@ Each platform ships one plugin. It starts in single-note mode. Select **Poly** i
 
 ### Optional polyphonic tracking (Windows, experimental)
 
-To detect up to six distinct pitches at once, place the included `onnxruntime.dll` next to `gt2midi.clap`. Choose **Import Model** and select the author's `gdi2m_torch.pt` or compatible weights retrained with the same architecture. Set **A4** to 440 Hz, turn off **Fixed A4 test** and select **Poly**.
+The Windows ZIP includes ONNX Runtime. You'll need to get the [model weights separately](POLYPHONIC.md). You don't need Python.
 
-Weights are supplied separately. No Python installation is required. See [supported weights and import instructions](POLYPHONIC.md).
+1. Copy the included `onnxruntime.dll` into the same folder as `gt2midi.clap`.
+2. In gt2midi, choose **Import Model** and select the author's `gdi2m_torch.pt` or compatible weights retrained with the same architecture.
+3. Set **A4** to 440 Hz, turn off **Fixed A4 test** and select **Poly**.
 
 ### Apple Silicon (experimental, macOS 14 or later)
 
@@ -46,29 +45,36 @@ Weights are supplied separately. No Python installation is required. See [suppor
 
 The plugin is ad-hoc signed and has not been notarized by Apple. macOS may block it from loading. Intel Macs and Rosetta are unsupported.
 
-**We haven't tested this build in REAPER on a Mac yet.** Please [share feedback in issue #13](https://github.com/ryoooo/gt2midi/issues/13) with your Mac chip, macOS and REAPER versions, and whether plugin scanning, single-note tracking, model import and chord detection worked. If something failed, please include the error message.
+**We haven't tested this build in REAPER on a Mac yet.** If you try it, please [report your results in issue #13](https://github.com/ryoooo/gt2midi/issues/13). Include your Mac's chip, your macOS and REAPER versions, and whether scanning, single-note tracking, model import and chord detection worked. If anything failed, include the error message.
 
 ## Example setup in REAPER 7
 
-We tested single-note tracking at 48 kHz in REAPER 7 with **gt2midi → ReaControlMIDI → SampleTank 4**. ReaControlMIDI showed the MIDI events and SampleTank 4 played the notes.
+We tested single-note tracking at 48 kHz with **gt2midi → ReaControlMIDI → SampleTank 4**. SampleTank 4 played the notes. We used ReaControlMIDI to check the MIDI events.
 
 If you installed gt2midi in a custom folder, add it under **Preferences → Plug-ins → CLAP** and rescan.
 
-1. Connect your guitar to your interface's instrument input. Create a track, select the corresponding **mono** input, arm the track and turn on input monitoring.
-2. Add **CLAP: gt2midi** followed by a software instrument such as SampleTank 4 on the same track. Load a sound on MIDI channel 1.
-3. Pick a single string, then mute it. If you hear nothing, turn on **Fixed A4 test**. Any pick above the gate should trigger MIDI note 69. Turn the test off to resume pitch tracking.
+1. Plug your guitar into the instrument input on your audio interface.
+2. Create a track and select the matching **mono** input. Arm the track and turn on input monitoring.
+3. Add **CLAP: gt2midi** to the track, then add a software instrument such as SampleTank 4 after it. Load a sound on MIDI channel 1.
+4. Pick one string, then mute it.
+
+If you hear nothing, turn on **Fixed A4 test**. Any pick above the gate should trigger MIDI note 69. Turn the test off to resume pitch tracking.
 
 For troubleshooting, insert ReaControlMIDI between gt2midi and the instrument and open **Show Log**. In standard tuning, the open strings should produce notes 40, 45, 50, 55, 59 and 64 from low to high.
 
 ### Yamaha AG03MK2 example
 
-Use the G input with **GUITAR** selected. Set **STREAMING OUT** to **DRY CH 1-2G** and choose **Yamaha Steinberg USB ASIO** in REAPER. Select **Mono → Input 2** on the track. A stereo 1/2 input sends the mic channel to the detector, which reads only the first channel.
+Plug your guitar into the G input and select **GUITAR**. Set **STREAMING OUT** to **DRY CH 1-2G**.
+
+In REAPER, choose **Yamaha Steinberg USB ASIO** and set the track input to **Mono → Input 2**. With stereo 1/2, gt2midi listens to the mic because it reads only the first channel.
 
 To hear only the software instrument, turn on **MIX MINUS** and leave **Pass DI** off. See the [Yamaha front panel guide](https://manual.yamaha.com/pa/live_streaming/ag03_06/en-US/8410785419.html).
 
 ## Plugin editor
 
-Watch **Input**, **Velocity** and **MIDI Out** while you play. Input shows the level of the first audio channel. While any notes are held, Velocity shows the most recent Note On velocity. MIDI Out shows the note name and number for a single note, or up to six note names for a chord.
+- **Input** shows the level on the first audio channel.
+- **Velocity** shows the most recent Note On velocity while at least one note is held.
+- **MIDI Out** shows the name and MIDI number of a single note or up to six note names for a chord.
 
 Drag a knob or numeric field up or right to increase its value. Hold Shift for fine adjustment or double-click to reset. Enable **Fixed Velocity** to replace Gain with the fixed value. Tuning, Pass DI and Fixed A4 test are always visible.
 
@@ -98,18 +104,18 @@ With **Fixed Velocity** off, the plugin applies the curve, gain and limits in th
 
 ### Mono pitch bend (experimental)
 
-Tracking can be uneven, especially during subtle vibrato or as a note fades. If the pitch wobbles or notes retrigger unexpectedly, turn off **Pitch Bend** to return to regular single-note tracking.
+Turn on **Pitch Bend** (off by default) and set **Bend Range** to match your instrument. The range is ±1–12 semitones and defaults to ±2. Use a dedicated MIDI channel. gt2midi sends 14-bit pitch bends on channel 1 and leaves the instrument's range unchanged. Changing the range or switching pitch bend on or off ends the current note.
 
-Turn on **Pitch Bend** (off by default) and match **Bend Range** to your instrument (±1–12 semitones, default ±2). The plugin sends 14-bit bends on channel 1 and leaves the instrument's range unchanged. Use a dedicated MIDI channel. Changing the range or toggling bend ends the current note.
+**Articulation** defaults to 40%. Move it toward **Bend** for vibrato, slides and string bends, or toward **Retrigger** for hammer-ons and pull-offs. The detector can mistake a fast bend for a hammer-on. If that triggers another attack, try a lower value.
 
-**Articulation** starts at 40%. Move toward **Bend** for vibrato, slides and string bends, or toward **Retrigger** for hammer-ons and pull-offs. A fast bend can sound like a hammer-on to the detector. Try a lower value if it triggers another attack. A stable change beyond the configured range starts a new note within the allowed MIDI keys. Polyphonic and Fixed A4 test bypass these controls.
+If the pitch settles beyond the bend range, gt2midi starts a new note within the allowed MIDI range. Polyphonic mode and **Fixed A4 test** bypass the pitch bend controls.
+
+Tracking can be uneven, especially during subtle vibrato or as a note fades. If the pitch wobbles or notes retrigger unexpectedly, turn off **Pitch Bend** to resume regular single-note tracking.
 
 ## Roadmap
 
-Planned improvements in priority order.
-
-- **Polyphonic tracking** — improve experimental chord accuracy and attack timing.
-- **MIDI Polyphonic Expression (MPE)** — bend one note while the other notes in a chord hold their pitch on an MPE-compatible instrument.
+1. Improve chord detection accuracy and attack timing in experimental polyphonic mode.
+2. Add MIDI Polyphonic Expression (MPE) so you can bend one note in a chord while the others hold their pitch on an MPE-compatible instrument.
 
 ## Build from source
 
@@ -122,7 +128,7 @@ New-Item -ItemType Directory -Force target/plugins
 Copy-Item target/release/gt2midi.dll target/plugins/gt2midi.clap
 ```
 
-The default build supports both modes. For chord tracking on Windows, place the matching `onnxruntime.dll` from the release ZIP next to `gt2midi.clap` and import the weights as described above. The packaging steps below include the runtime automatically.
+The default build supports both modes. For chord tracking on Windows, place the matching `onnxruntime.dll` from the release ZIP next to `gt2midi.clap` and import the weights as described above. The Windows packaging script includes the runtime automatically.
 
 For development only, use `cargo test --locked --release --no-default-features` to test single-note tracking without the polyphonic dependencies.
 
@@ -134,7 +140,7 @@ For local secret scanning, install [prek](https://github.com/j178/prek) and [Git
 
 ## Package a macOS release
 
-On an Apple Silicon Mac with Xcode Command Line Tools, rustup and Python 3.13, run:
+Run these commands on an Apple Silicon Mac with Xcode Command Line Tools, rustup and Python 3.13.
 
 ```sh
 rustup target add aarch64-apple-darwin
@@ -142,7 +148,7 @@ python3 scripts/package_macos.py
 python3 scripts/validate_clap.py
 ```
 
-The script downloads the SHA-256-pinned arm64 ONNX Runtime archive from Microsoft, checks both binaries for arm64, verifies the signature and loads the native CLAP entry from the extracted bundle before writing the ZIP and SHA-256 checksum to `target/dist`.
+The script downloads the SHA-256-pinned arm64 ONNX Runtime archive from Microsoft. It checks both binaries for arm64, verifies the signature and loads the native CLAP entry from the extracted bundle. It then writes the ZIP and SHA-256 checksum to `target/dist`.
 
 ## Package a Windows release
 
@@ -156,7 +162,7 @@ python scripts/validate_clap.py
 
 The release script enables `polyphonic`, downloads the pinned Windows CPU wheel from PyPI and verifies its SHA-256. It bundles the runtime DLL and notices, checks project files for local paths and email addresses, and writes a ZIP and SHA-256 checksum to `target/dist`. Only distribute the ZIP produced by a successful run. The checks cover common patterns and cannot detect every kind of personal information.
 
-The **Verify releases** workflow runs on pull requests, pushes to `main`, version tags and manual runs. Only tag and manual runs upload the verified files for review. Publishing a GitHub Release remains a separate step.
+The **Verify releases** workflow runs on pull requests, pushes to `main`, version tags and manual runs. Only tag and manual runs upload the verified files for review. The workflow doesn't publish a GitHub Release.
 
 ## Validation
 
